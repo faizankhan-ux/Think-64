@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React from 'react';
+import { motion } from 'motion/react';
 import {
   LayoutDashboard,
   BrainCircuit,
@@ -13,9 +13,7 @@ import {
   Compass,
   ChevronLeft,
   ChevronRight,
-  TrendingUp,
-  Award,
-  Sparkles,
+  Library,
   Swords,
 } from 'lucide-react';
 
@@ -39,6 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'landing', label: 'Overview', icon: Compass, badge: 'Home' },
     { id: 'play', label: 'Play Chess', icon: Swords, badge: 'Rules' },
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, badge: 'Active' },
+    { id: 'library', label: 'Game Library', icon: Library, badge: 'Import' },
     { id: 'coach', label: 'AI Coach Hub', icon: BrainCircuit, badge: 'GM Alexei' },
     { id: 'chessboard', label: 'Board Appearance', icon: Sliders, badge: 'New' },
     { id: 'themes', label: 'Theme Studio', icon: Palette, badge: '7 Themes' },

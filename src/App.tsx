@@ -15,10 +15,13 @@ import { DashboardView } from './components/dashboard/DashboardView';
 import { AICoachView } from './components/coach/AICoachView';
 import { SettingsView } from './components/settings/SettingsView';
 import { PlayChessView } from './components/game/PlayChessView';
+import { GameLibraryView } from './components/games/GameLibraryView';
+import { ImportedGameView } from './components/games/ImportedGameView';
 import { AuthView } from './components/auth/AuthView';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { ChessBackgroundEffects } from './components/effects/ChessBackgroundEffects';
 import { AnalyzeGameModal } from './components/common/AnalyzeGameModal';
+import { ImportedGame } from './types/integration';
 import {
   Compass,
   LayoutDashboard,
@@ -26,12 +29,14 @@ import {
   Sliders,
   Palette,
   Swords,
+  Library,
 } from 'lucide-react';
 
 function AppContent() {
   const [currentTab, setCurrentTab] = useState<string>('landing');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isAnalyzeModalOpen, setIsAnalyzeModalOpen] = useState(false);
+  const [selectedImportedGame, setSelectedImportedGame] = useState<ImportedGame | null>(null);
   const { user } = useAuth();
   const prefersReducedMotion = useReducedMotion();
 
@@ -41,6 +46,26 @@ function AppContent() {
       setCurrentTab('dashboard');
     }
   }, [user, currentTab]);
+
+  // Handle URL query params (e.g. lichess_connected=true)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('lichess_connected') === 'true') {
+      setCurrentTab('accounts');
+    }
+  }, []);
+
+  // Listen for custom navigate events from child components
+  useEffect(() => {
+    const handleCustomNavigate = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail && typeof detail === 'string') {
+        handleNavigate(detail);
+      }
+    };
+    window.addEventListener('navigate', handleCustomNavigate);
+    return () => window.removeEventListener('navigate', handleCustomNavigate);
+  }, []);
 
   const handleNavigate = (tab: string) => {
     setCurrentTab(tab);
@@ -132,6 +157,35 @@ function AppContent() {
                 </ProtectedRoute>
               )}
 
+              {/* Protected Game Library */}
+              {currentTab === 'library' && (
+                <ProtectedRoute
+                  fallbackTitle="Game Library Access"
+                  fallbackDescription="Sign in to view, replay, and analyze your imported chess games from Lichess and Chess.com."
+                >
+                  <GameLibraryView
+                    onViewGame={(game) => {
+                      setSelectedImportedGame(game);
+                      handleNavigate('game-viewer');
+                    }}
+                    onConnectAccounts={() => handleNavigate('accounts')}
+                  />
+                </ProtectedRoute>
+              )}
+
+              {/* Replay & Inspect Imported Game on Chessboard */}
+              {currentTab === 'game-viewer' && selectedImportedGame && (
+                <ProtectedRoute
+                  fallbackTitle="Game Viewer Access"
+                  fallbackDescription="Sign in to replay and analyze this imported game."
+                >
+                  <ImportedGameView
+                    game={selectedImportedGame}
+                    onBack={() => handleNavigate('library')}
+                  />
+                </ProtectedRoute>
+              )}
+
               {/* Protected AI Coach Hub */}
               {currentTab === 'coach' && (
                 <ProtectedRoute
@@ -143,11 +197,24 @@ function AppContent() {
               )}
 
               {currentTab === 'chessboard' && (
-                <SettingsView initialSubTab="chessboard" />
+                <SettingsView
+                  initialSubTab="chessboard"
+                  onNavigateToLibrary={() => handleNavigate('library')}
+                />
               )}
 
               {currentTab === 'themes' && (
-                <SettingsView initialSubTab="themes" />
+                <SettingsView
+                  initialSubTab="themes"
+                  onNavigateToLibrary={() => handleNavigate('library')}
+                />
+              )}
+
+              {currentTab === 'accounts' && (
+                <SettingsView
+                  initialSubTab="accounts"
+                  onNavigateToLibrary={() => handleNavigate('library')}
+                />
               )}
 
               {currentTab === 'auth' && (
@@ -167,6 +234,7 @@ function AppContent() {
           { id: 'landing', label: 'Home', icon: Compass },
           { id: 'play', label: 'Play', icon: Swords },
           { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+          { id: 'library', label: 'Library', icon: Library },
           { id: 'coach', label: 'Coach', icon: BrainCircuit },
           { id: 'chessboard', label: 'Board', icon: Sliders },
           { id: 'themes', label: 'Themes', icon: Palette },
@@ -205,12 +273,12 @@ function AppContent() {
               Grandmaster AI
             </span>
             <span aria-hidden="true">·</span>
-            <span>Personalized Chess Coaching</span>
+            <span>Personalized Chess Coaching & Multi-Platform Game Imports</span>
           </div>
           <div className="flex items-center gap-4 text-[11px]">
-            <span>FIDE / USCF Compatible</span>
+            <span>Lichess & Chess.com Compatible</span>
             <span aria-hidden="true">·</span>
-            <span>Powered by Supabase Auth & PostgreSQL</span>
+            <span>Stockfish 19 UCI Engine</span>
           </div>
         </div>
       </footer>

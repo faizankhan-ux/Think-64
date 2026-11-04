@@ -4,21 +4,23 @@
  */
 
 import React, { useState } from 'react';
-import { motion } from 'motion/react';
-import { Palette, Sliders, User, Bell, Sparkles } from 'lucide-react';
+import { Palette, Sliders, Sparkles, Link2 } from 'lucide-react';
 import { ThemeSelector } from './ThemeSelector';
 import { ChessboardSettings } from './ChessboardSettings';
+import { ConnectedAccounts } from './ConnectedAccounts';
 import { LiquidMetalButtonDemo } from '../ui/demo';
 
 interface SettingsViewProps {
-  initialSubTab?: 'themes' | 'chessboard';
+  initialSubTab?: 'themes' | 'chessboard' | 'accounts' | 'shaders';
+  onNavigateToLibrary?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   initialSubTab = 'chessboard',
+  onNavigateToLibrary,
 }) => {
-  const [activeTab, setActiveTab] = useState<'themes' | 'chessboard' | 'shaders'>(
-    initialSubTab === 'themes' ? 'themes' : 'chessboard'
+  const [activeTab, setActiveTab] = useState<'themes' | 'chessboard' | 'accounts' | 'shaders'>(
+    initialSubTab
   );
 
   return (
@@ -38,6 +40,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {[
           { id: 'chessboard', label: 'Chessboard Appearance', icon: Sliders },
           { id: 'themes', label: 'Interface Themes (7)', icon: Palette },
+          { id: 'accounts', label: 'Connected Accounts', icon: Link2 },
           { id: 'shaders', label: 'Liquid Metal Shaders', icon: Sparkles },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -63,6 +66,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="pt-2">
         {activeTab === 'chessboard' && <ChessboardSettings />}
         {activeTab === 'themes' && <ThemeSelector />}
+        {activeTab === 'accounts' && <ConnectedAccounts onNavigateToLibrary={onNavigateToLibrary} />}
         {activeTab === 'shaders' && (
           <div className="space-y-6 max-w-2xl">
             <LiquidMetalButtonDemo />

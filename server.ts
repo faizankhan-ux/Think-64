@@ -9,6 +9,9 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import engineRoutes from './server/routes/engineRoutes';
+import integrationRoutes from './server/routes/integrationRoutes';
+import gameRoutes from './server/routes/gameRoutes';
+import dashboardRoutes from './server/routes/dashboardRoutes';
 
 // Load environment variables
 dotenv.config();
@@ -51,7 +54,24 @@ app.get('/api/health', (_req: Request, res: Response) => {
 // 4. Stockfish Chess Engine API
 app.use('/api/engine', engineRoutes);
 
-// 4. Mount Vite Middleware (Dev) or Static Assets (Prod)
+// 5. Lichess & Chess.com Integrations API
+app.use('/api/integrations', integrationRoutes);
+
+// 6. Imported Chess Games API
+app.use('/api/games', gameRoutes);
+
+// 7. Dashboard Overview & Training Tasks API
+app.use('/api/dashboard', dashboardRoutes);
+
+// 8. API 404 Guard: Ensure all unmatched /api/* requests return JSON 404, NEVER fall through to HTML!
+app.all('/api/*', (req: Request, res: Response) => {
+  res.status(404).json({
+    success: false,
+    error: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+  });
+});
+
+// 8. Mount Vite Middleware (Dev) or Static Assets (Prod)
 async function startServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
@@ -69,7 +89,7 @@ async function startServer() {
     });
   }
 
-  // 5. Centralized Error Handling Middleware
+  // 9. Centralized Error Handling Middleware
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     console.error('[Server Error]:', err);
     res.status(err.status || 500).json({

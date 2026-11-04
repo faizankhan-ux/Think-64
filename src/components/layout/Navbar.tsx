@@ -40,6 +40,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'landing', label: 'Overview' },
     { id: 'play', label: 'Play' },
     { id: 'dashboard', label: 'Dashboard' },
+    { id: 'library', label: 'Library' },
     { id: 'coach', label: 'AI Coach' },
     { id: 'chessboard', label: 'Board' },
     { id: 'themes', label: 'Themes' },
