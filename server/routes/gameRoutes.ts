@@ -19,6 +19,9 @@ router.get('/imported', requireAuth, IntegrationController.getImportedGames);
 // GET /api/games/imported/:id - Get single game details
 router.get('/imported/:id', requireAuth, IntegrationController.getImportedGameById);
 
+// GET /api/games/imported/:id/analysis - Get saved Stockfish analysis for a game
+router.get('/imported/:id/analysis', requireAuth, IntegrationController.getImportedGameAnalysis);
+
 // DELETE /api/games/imported/:id - Delete an imported game
 router.delete('/imported/:id', requireAuth, IntegrationController.deleteImportedGame);
 

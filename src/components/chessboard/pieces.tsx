@@ -6,8 +6,56 @@
 import React from 'react';
 import { PieceStyleId } from '../../types/theme';
 
+import kbImg from '../../assets/pieces/metallic_staunton/k_b.png';
+import qbImg from '../../assets/pieces/metallic_staunton/q_b.png';
+import rbImg from '../../assets/pieces/metallic_staunton/r_b.png';
+import bbImg from '../../assets/pieces/metallic_staunton/b_b.png';
+import nbImg from '../../assets/pieces/metallic_staunton/n_b.png';
+import pbImg from '../../assets/pieces/metallic_staunton/p_b.png';
+
+import kwImg from '../../assets/pieces/metallic_staunton/k_w.png';
+import qwImg from '../../assets/pieces/metallic_staunton/q_w.png';
+import rwImg from '../../assets/pieces/metallic_staunton/r_w.png';
+import bwImg from '../../assets/pieces/metallic_staunton/b_w.png';
+import nwImg from '../../assets/pieces/metallic_staunton/n_w.png';
+import pwImg from '../../assets/pieces/metallic_staunton/p_w.png';
+
 export type PieceColor = 'w' | 'b';
 export type PieceType = 'p' | 'r' | 'n' | 'b' | 'q' | 'k';
+
+const METALLIC_PIECES: Record<PieceColor, Record<PieceType, string>> = {
+  w: {
+    k: kwImg,
+    q: qwImg,
+    r: rwImg,
+    b: bwImg,
+    n: nwImg,
+    p: pwImg,
+  },
+  b: {
+    k: kbImg,
+    q: qbImg,
+    r: rbImg,
+    b: bbImg,
+    n: nbImg,
+    p: pbImg,
+  },
+};
+
+function renderMetallic3dPiece(type: PieceType, isWhite: boolean, className: string) {
+  const color = isWhite ? 'w' : 'b';
+  const src = METALLIC_PIECES[color][type];
+  const alt = `${isWhite ? 'White' : 'Black'} ${type.toUpperCase()}`;
+  return (
+    <img
+      src={src}
+      alt={alt}
+      draggable={false}
+      className={`object-contain pointer-events-none select-none ${className}`}
+      style={{ imageRendering: 'auto' }}
+    />
+  );
+}
 
 export interface ChessPieceProps {
   type: PieceType;
@@ -25,6 +73,8 @@ export const ChessPiece: React.FC<ChessPieceProps> = ({
   const isWhite = color === 'w';
 
   switch (style) {
+    case 'metallic_3d':
+      return renderMetallic3dPiece(type, isWhite, className);
     case 'modern':
       return renderModernPiece(type, isWhite, className);
     case 'minimal':

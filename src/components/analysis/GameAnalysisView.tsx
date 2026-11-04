@@ -21,7 +21,13 @@ import {
   TrendingDown,
   Sparkles,
   ChevronRight,
+  ChevronLeft,
   Flame,
+  CheckCircle2,
+  Info,
+  BookOpen,
+  ArrowRight,
+  ShieldAlert,
 } from 'lucide-react';
 
 interface GameAnalysisViewProps {
@@ -31,14 +37,18 @@ interface GameAnalysisViewProps {
   selectedMoveIndex: number | null;
 }
 
-const CLASSIFICATION_COLORS: Record<MoveClassification, { bg: string; text: string; border: string }> = {
-  Best: { bg: 'bg-emerald-500/15', text: 'text-emerald-400', border: 'border-emerald-500/30' },
-  Excellent: { bg: 'bg-teal-500/15', text: 'text-teal-400', border: 'border-teal-500/30' },
-  Good: { bg: 'bg-blue-500/15', text: 'text-blue-400', border: 'border-blue-500/30' },
-  Inaccuracy: { bg: 'bg-amber-500/15', text: 'text-amber-400', border: 'border-amber-500/30' },
-  Mistake: { bg: 'bg-orange-500/15', text: 'text-orange-400', border: 'border-orange-500/30' },
-  Blunder: { bg: 'bg-rose-500/15', text: 'text-rose-400', border: 'border-rose-500/30' },
-  Book: { bg: 'bg-indigo-500/15', text: 'text-indigo-400', border: 'border-indigo-500/30' },
+export const CLASSIFICATION_COLORS: Record<
+  MoveClassification,
+  { bg: string; text: string; border: string; badge: string; symbol: string }
+> = {
+  Book: { bg: 'bg-indigo-500/15', text: 'text-indigo-400', border: 'border-indigo-500/30', badge: 'bg-indigo-600 text-white', symbol: 'Book' },
+  Best: { bg: 'bg-emerald-500/15', text: 'text-emerald-400', border: 'border-emerald-500/30', badge: 'bg-emerald-600 text-white', symbol: '★ Best' },
+  Excellent: { bg: 'bg-teal-500/15', text: 'text-teal-400', border: 'border-teal-500/30', badge: 'bg-teal-600 text-white', symbol: 'Excellent' },
+  Good: { bg: 'bg-blue-500/15', text: 'text-blue-400', border: 'border-blue-500/30', badge: 'bg-blue-600 text-white', symbol: 'Good' },
+  Inaccuracy: { bg: 'bg-amber-500/15', text: 'text-amber-400', border: 'border-amber-500/30', badge: 'bg-amber-600 text-white', symbol: '?! Inaccuracy' },
+  Mistake: { bg: 'bg-orange-500/15', text: 'text-orange-400', border: 'border-orange-500/30', badge: 'bg-orange-600 text-white', symbol: '? Mistake' },
+  Blunder: { bg: 'bg-rose-500/15', text: 'text-rose-400', border: 'border-rose-500/30', badge: 'bg-rose-600 text-white', symbol: '?? Blunder' },
+  Forced: { bg: 'bg-slate-500/15', text: 'text-slate-400', border: 'border-slate-500/30', badge: 'bg-slate-600 text-white', symbol: '□ Forced' },
 };
 
 export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
@@ -48,6 +58,9 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
   selectedMoveIndex,
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'moves' | 'moments'>('overview');
+  const [selectedInternalMove, setSelectedInternalMove] = useState<number>(
+    selectedMoveIndex ?? 0
+  );
 
   // Prepare chart data: Evaluation across moves clamped to -8 to +8 pawns
   const chartData = analysis.moves.map((m, idx) => {
@@ -57,6 +70,14 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
     } else if (m.evalAfter.score !== null) {
       evalVal = Math.max(-8, Math.min(8, m.evalAfter.score / 100));
     }
+
+    let evalBeforeVal = 0;
+    if (m.evalBefore.mate !== null) {
+      evalBeforeVal = m.evalBefore.mate > 0 ? 8 : -8;
+    } else if (m.evalBefore.score !== null) {
+      evalBeforeVal = Math.max(-8, Math.min(8, m.evalBefore.score / 100));
+    }
+
     return {
       index: idx,
       ply: idx + 1,
@@ -64,17 +85,96 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
       turn: m.turn,
       san: m.san,
       eval: evalVal,
+      evalBeforeVal,
       evalDisplay: m.evalAfter.mate !== null
         ? (m.evalAfter.mate > 0 ? `+M${m.evalAfter.mate}` : `-M${Math.abs(m.evalAfter.mate)}`)
         : `${evalVal > 0 ? '+' : ''}${evalVal.toFixed(2)}`,
+      evalBeforeDisplay: m.evalBefore.mate !== null
+        ? (m.evalBefore.mate > 0 ? `+M${m.evalBefore.mate}` : `-M${Math.abs(m.evalBefore.mate)}`)
+        : `${evalBeforeVal > 0 ? '+' : ''}${evalBeforeVal.toFixed(2)}`,
       classification: m.classification,
       bestSan: m.bestMove.san,
       cpLoss: m.centipawnLoss,
+      explanation: m.explanation || m.comment || '',
     };
   });
 
   const { whiteAccuracy, blackAccuracy, whiteAvgCentipawnLoss, blackAvgCentipawnLoss, counts, criticalMoments } =
     analysis.summary;
+
+  const currentInspectedMove = analysis.moves[selectedInternalMove] || analysis.moves[0];
+  const inspectedChartItem = chartData[selectedInternalMove] || chartData[0];
+
+  const handleSelectMoveInternal = (idx: number) => {
+    setSelectedInternalMove(idx);
+    onSelectMove(idx);
+  };
+
+  // Custom Dot Renderer for the Advantage Graph highlighting Blunders, Mistakes, and Inaccuracies
+  const renderAdvantageDot = (props: any) => {
+    const { cx, cy, payload } = props;
+    if (!cx || !cy || !payload) return null;
+    const cls = payload.classification as MoveClassification;
+
+    if (cls === 'Blunder') {
+      return (
+        <g
+          key={`blunder-dot-${payload.index}`}
+          className="cursor-pointer transition-transform hover:scale-125"
+          onClick={() => handleSelectMoveInternal(payload.index)}
+        >
+          <circle cx={cx} cy={cy} r={6.5} fill="#f43f5e" stroke="#fff" strokeWidth={1.5} />
+          <text
+            x={cx}
+            y={cy + 3}
+            fontSize={8}
+            fontWeight="900"
+            fill="#ffffff"
+            textAnchor="middle"
+            pointerEvents="none"
+          >
+            !
+          </text>
+        </g>
+      );
+    }
+
+    if (cls === 'Mistake') {
+      return (
+        <g
+          key={`mistake-dot-${payload.index}`}
+          className="cursor-pointer transition-transform hover:scale-125"
+          onClick={() => handleSelectMoveInternal(payload.index)}
+        >
+          <polygon
+            points={`${cx},${cy - 5.5} ${cx + 5},${cy + 4.5} ${cx - 5},${cy + 4.5}`}
+            fill="#f97316"
+            stroke="#fff"
+            strokeWidth={1.2}
+          />
+        </g>
+      );
+    }
+
+    if (cls === 'Inaccuracy') {
+      return (
+        <g
+          key={`inacc-dot-${payload.index}`}
+          className="cursor-pointer transition-transform hover:scale-125"
+          onClick={() => handleSelectMoveInternal(payload.index)}
+        >
+          <polygon
+            points={`${cx},${cy - 4.5} ${cx + 4.5},${cy} ${cx},${cy + 4.5} ${cx - 4.5},${cy}`}
+            fill="#f59e0b"
+            stroke="#fff"
+            strokeWidth={1}
+          />
+        </g>
+      );
+    }
+
+    return null;
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
@@ -89,11 +189,11 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
               <div className="flex items-center gap-2">
                 <h2 className="text-lg font-bold">Stockfish Game Review</h2>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                  {analysis.totalMoves} Plies
+                  {analysis.totalMoves} Plies Analyzed
                 </span>
               </div>
               <p className="text-xs text-[var(--text-muted)]">
-                Move-by-move classification, accuracy rating, and blunder analysis
+                Chess.com-style classifications, accuracy ratings, and move-by-move engine analysis
               </p>
             </div>
           </div>
@@ -101,6 +201,7 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
           <button
             onClick={onClose}
             className="p-2 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] border border-[var(--border-subtle)] transition-colors cursor-pointer"
+            title="Close review modal"
           >
             <X className="w-5 h-5" />
           </button>
@@ -116,7 +217,7 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
                 : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
-            Overview & Graph
+            Overview & Advantage Graph
           </button>
           <button
             onClick={() => setActiveTab('moves')}
@@ -137,7 +238,7 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
             }`}
           >
             <Flame className="w-3.5 h-3.5 text-amber-400" />
-            <span>Key Moments ({criticalMoments.length})</span>
+            <span>Key Turning Points ({criticalMoments.length})</span>
           </button>
         </div>
 
@@ -186,20 +287,36 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
 
           {activeTab === 'overview' && (
             <>
-              {/* Interactive Recharts Evaluation Graph */}
+              {/* Interactive Advantage Graph with Clickable Markers */}
               <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
                       Advantage Graph (Pawns)
                     </h3>
                     <p className="text-[11px] text-[var(--text-muted)]">
-                      Click any point to inspect that board position
+                      Click any point or marker to inspect the exact board position
                     </p>
                   </div>
-                  <span className="text-[10px] font-mono text-[var(--text-muted)]">
-                    + White / - Black
-                  </span>
+
+                  {/* Marker Legend */}
+                  <div className="flex items-center gap-3 text-[10px] font-mono flex-wrap">
+                    <span className="flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" />
+                      <span>Blunder</span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 bg-orange-500 inline-block rotate-45" />
+                      <span>Mistake</span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 bg-amber-500 inline-block" />
+                      <span>Inaccuracy</span>
+                    </span>
+                    <span className="text-[var(--text-muted)] pl-1">
+                      + White / - Black
+                    </span>
+                  </div>
                 </div>
 
                 <div className="w-full h-52 sm:h-60 pt-2">
@@ -209,7 +326,7 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
                       onClick={(e: any) => {
                         if (e && e.activePayload && e.activePayload.length > 0) {
                           const payload = e.activePayload[0].payload;
-                          onSelectMove(payload.index);
+                          handleSelectMoveInternal(payload.index);
                         }
                       }}
                     >
@@ -237,27 +354,42 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
                         content={({ active, payload }) => {
                           if (active && payload && payload.length) {
                             const data = payload[0].payload;
+                            const styling = CLASSIFICATION_COLORS[data.classification as MoveClassification];
                             return (
-                              <div className="p-2.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-xl text-xs space-y-1 font-mono">
-                                <div className="font-bold text-[var(--text-primary)]">
-                                  {data.moveLabel}
+                              <div className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl text-xs space-y-1.5 font-mono max-w-xs">
+                                <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1">
+                                  <span className="font-bold text-[var(--text-primary)]">
+                                    {data.moveLabel}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${styling.badge}`}
+                                  >
+                                    {data.classification}
+                                  </span>
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center justify-between text-[11px]">
                                   <span className="text-[var(--text-muted)]">Eval:</span>
                                   <span className="text-emerald-400 font-bold">
                                     {data.evalDisplay}
                                   </span>
                                 </div>
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[var(--text-muted)]">Class:</span>
-                                  <span className="font-sans px-1.5 py-0.2 rounded text-[10px] bg-slate-800 text-slate-200">
-                                    {data.classification}
-                                  </span>
-                                </div>
+                                {data.bestSan && data.bestSan !== data.san && (
+                                  <div className="flex items-center justify-between text-[11px]">
+                                    <span className="text-[var(--text-muted)]">Best move:</span>
+                                    <span className="text-emerald-400 font-bold">
+                                      {data.bestSan}
+                                    </span>
+                                  </div>
+                                )}
                                 {data.cpLoss > 10 && (
                                   <div className="text-[10px] text-rose-400">
                                     Loss: -{(data.cpLoss / 100).toFixed(1)} pawns
                                   </div>
+                                )}
+                                {data.explanation && (
+                                  <p className="text-[10px] text-[var(--text-secondary)] font-sans pt-1 border-t border-[var(--border-subtle)]">
+                                    {data.explanation}
+                                  </p>
                                 )}
                               </div>
                             );
@@ -271,6 +403,8 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
                         stroke="#10b981"
                         strokeWidth={2}
                         fill="url(#evalGrad)"
+                        dot={renderAdvantageDot}
+                        activeDot={{ r: 5, fill: '#10b981', stroke: '#fff', strokeWidth: 2 }}
                       />
                     </AreaChart>
                   </ResponsiveContainer>
@@ -280,11 +414,11 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
               {/* Move Classifications Table Breakdown */}
               <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                  Classification Breakdown
+                  Move Classification Breakdown
                 </h3>
 
-                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-center text-xs">
-                  {(['Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder'] as MoveClassification[]).map((cls) => {
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-center text-xs">
+                  {(['Book', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder', 'Forced'] as MoveClassification[]).map((cls) => {
                     const styling = CLASSIFICATION_COLORS[cls];
                     const wCount = (counts.white as any)[cls.toLowerCase()] || 0;
                     const bCount = (counts.black as any)[cls.toLowerCase()] || 0;
@@ -295,14 +429,14 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
                         className={`p-2 rounded-xl border ${styling.bg} ${styling.border} flex flex-col items-center gap-1`}
                       >
                         <span className={`text-[10px] font-bold ${styling.text}`}>
-                          {cls}
+                          {styling.symbol}
                         </span>
-                        <div className="flex items-center gap-2 text-xs font-mono font-bold">
-                          <span title="White" className="text-slate-200">
+                        <div className="flex items-center gap-1.5 text-xs font-mono font-bold">
+                          <span title="White moves" className="text-slate-200">
                             {wCount}
                           </span>
                           <span className="opacity-40">/</span>
-                          <span title="Black" className="text-slate-400">
+                          <span title="Black moves" className="text-slate-400">
                             {bCount}
                           </span>
                         </div>
@@ -315,22 +449,121 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
           )}
 
           {activeTab === 'moves' && (
-            <div className="space-y-2">
-              <div className="text-xs text-[var(--text-muted)] mb-2">
-                Click any move below to jump to that position on the board.
+            <div className="space-y-4">
+              {/* Selected Move Detail Card */}
+              {currentInspectedMove && (
+                <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3 shadow-md">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-sm font-bold font-mono text-[var(--text-muted)]">
+                        Move {currentInspectedMove.moveNumber} ({currentInspectedMove.turn === 'w' ? 'White' : 'Black'})
+                      </span>
+                      <span className="text-base font-mono font-extrabold text-[var(--text-primary)]">
+                        {currentInspectedMove.san}
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                          CLASSIFICATION_COLORS[currentInspectedMove.classification].badge
+                        }`}
+                      >
+                        {CLASSIFICATION_COLORS[currentInspectedMove.classification].symbol}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => handleSelectMoveInternal(Math.max(0, selectedInternalMove - 1))}
+                        disabled={selectedInternalMove === 0}
+                        className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-card)] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                        title="Previous move"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <span className="text-xs font-mono text-[var(--text-muted)]">
+                        {selectedInternalMove + 1} / {analysis.moves.length}
+                      </span>
+                      <button
+                        onClick={() => handleSelectMoveInternal(Math.min(analysis.moves.length - 1, selectedInternalMove + 1))}
+                        disabled={selectedInternalMove >= analysis.moves.length - 1}
+                        className="p-1.5 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-card)] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                        title="Next move"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Evaluation & Engine Comparison Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
+                    <div className="p-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)]">
+                      <span className="text-[10px] text-[var(--text-muted)] uppercase block">
+                        Engine Evaluation
+                      </span>
+                      <div className="flex items-center gap-2 mt-1">
+                        <span className="font-mono font-semibold text-[var(--text-secondary)]">
+                          {inspectedChartItem.evalBeforeDisplay}
+                        </span>
+                        <ArrowRight className="w-3 h-3 text-[var(--text-muted)]" />
+                        <span className="font-mono font-bold text-emerald-400">
+                          {inspectedChartItem.evalDisplay}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)]">
+                      <span className="text-[10px] text-[var(--text-muted)] uppercase block">
+                        Best Alternative
+                      </span>
+                      <div className="mt-1 font-mono font-bold text-emerald-400 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>{currentInspectedMove.bestMove.san}</span>
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)]">
+                      <span className="text-[10px] text-[var(--text-muted)] uppercase block">
+                        Evaluation Change
+                      </span>
+                      <div className="mt-1 font-mono font-bold">
+                        {currentInspectedMove.centipawnLoss > 15 ? (
+                          <span className="text-rose-400">
+                            -{(currentInspectedMove.centipawnLoss / 100).toFixed(1)} pawns
+                          </span>
+                        ) : (
+                          <span className="text-emerald-400">Optimal (0.0 loss)</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Explanation Banner */}
+                  <div className="p-3 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] leading-relaxed flex items-start gap-2.5">
+                    <Info className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                    <span>
+                      {currentInspectedMove.explanation ||
+                        `Played ${currentInspectedMove.san}. Stockfish evaluated ${currentInspectedMove.bestMove.san} as the top continuation.`}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Move-by-Move List */}
+              <div className="text-xs text-[var(--text-muted)]">
+                Click any move below to inspect its engine evaluation and review on the board:
               </div>
+
               <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
                 {analysis.moves.map((m: MoveAnalysis) => {
                   const styling = CLASSIFICATION_COLORS[m.classification];
-                  const isSelected = selectedMoveIndex === m.moveIndex;
+                  const isSelected = selectedInternalMove === m.moveIndex;
 
                   return (
                     <div
                       key={m.moveIndex}
-                      onClick={() => onSelectMove(m.moveIndex)}
+                      onClick={() => handleSelectMoveInternal(m.moveIndex)}
                       className={`p-3 flex items-center justify-between gap-3 text-xs transition-colors cursor-pointer ${
                         isSelected
-                          ? 'bg-[var(--accent)]/15 font-semibold'
+                          ? 'bg-[var(--accent)]/15 font-semibold border-l-4 border-l-[var(--accent)]'
                           : 'hover:bg-[var(--bg-card-hover)]'
                       }`}
                     >
@@ -344,7 +577,7 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${styling.bg} ${styling.text} ${styling.border}`}
                         >
-                          {m.classification}
+                          {styling.symbol}
                         </span>
                       </div>
 
@@ -354,9 +587,11 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
                             -{(m.centipawnLoss / 100).toFixed(1)}
                           </span>
                         )}
-                        <span className="text-[var(--text-muted)]">
-                          Best: <span className="text-emerald-400 font-bold">{m.bestMove.san}</span>
-                        </span>
+                        {m.bestMove && m.bestMove.san !== m.san && (
+                          <span className="text-[var(--text-muted)] hidden sm:inline">
+                            Best: <span className="text-emerald-400 font-bold">{m.bestMove.san}</span>
+                          </span>
+                        )}
                         <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
                       </div>
                     </div>
@@ -376,15 +611,15 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
                 criticalMoments.map((moment, idx) => (
                   <div
                     key={idx}
-                    onClick={() => onSelectMove(moment.moveIndex)}
-                    className="p-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/15 transition-colors cursor-pointer flex items-center justify-between gap-3"
+                    onClick={() => handleSelectMoveInternal(moment.moveIndex)}
+                    className="p-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/15 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
-                    <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0">
+                    <div className="flex items-start gap-3">
+                      <div className="w-8 h-8 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0 mt-0.5">
                         <AlertTriangle className="w-4 h-4" />
                       </div>
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-bold text-rose-300">
                             Move {moment.moveNumber} ({moment.turn === 'w' ? 'White' : 'Black'}): {moment.san}
                           </span>
@@ -392,13 +627,13 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
                             {moment.classification}
                           </span>
                         </div>
-                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                        <p className="text-xs text-[var(--text-secondary)] mt-1">
                           {moment.description}
                         </p>
                       </div>
                     </div>
 
-                    <button className="px-3 py-1.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-xs font-semibold hover:border-[var(--accent)] transition-colors shrink-0">
+                    <button className="px-3 py-1.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-xs font-semibold hover:border-[var(--accent)] transition-colors shrink-0 self-end sm:self-center">
                       Review Position
                     </button>
                   </div>
@@ -411,13 +646,13 @@ export const GameAnalysisView: React.FC<GameAnalysisViewProps> = ({
         {/* Footer */}
         <div className="p-4 border-t border-[var(--border-subtle)] bg-[var(--bg-secondary)]/50 flex items-center justify-between">
           <span className="text-xs text-[var(--text-muted)]">
-            Powered by Stockfish 19 UCI Engine
+            Powered by Stockfish 19 UCI Engine & Master Opening Book
           </span>
           <button
             onClick={onClose}
             className="px-4 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-bold shadow-md hover:opacity-90 transition-opacity cursor-pointer"
           >
-            Back to Chess Arena
+            Review on Chessboard
           </button>
         </div>
       </div>

@@ -697,6 +697,47 @@ export class IntegrationController {
   }
 
   /**
+   * GET /api/games/imported/:id/analysis
+   * Retrieves previously saved Stockfish analysis for an imported game.
+   */
+  public static async getImportedGameAnalysis(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = req.userId!;
+      const gameId = req.params.id;
+
+      const cached = await DashboardService.getGameAnalysis(userId, gameId);
+      if (!cached || !cached.summary) {
+        res.status(404).json({
+          success: false,
+          error: 'No analysis found for this game.',
+        });
+        return;
+      }
+
+      const moves = cached.summary.moves || [];
+      const summary = cached.summary.summary || cached.summary;
+      const totalMoves = cached.summary.totalMoves || moves.length;
+
+      res.status(200).json({
+        success: true,
+        gameId,
+        analysis: {
+          success: true,
+          totalMoves,
+          moves,
+          summary,
+        },
+      });
+    } catch (err: any) {
+      console.error('[IntegrationController.getImportedGameAnalysis Error]:', err);
+      res.status(500).json({
+        success: false,
+        error: err.message || 'Failed to fetch game analysis.',
+      });
+    }
+  }
+
+  /**
    * POST /api/games/imported/:id/analyze
    * Dispatches imported game's PGN to existing Stockfish engine analysis service.
    */
@@ -704,7 +745,7 @@ export class IntegrationController {
     try {
       const userId = req.userId!;
       const gameId = req.params.id;
-      const { depth = 12 } = req.body;
+      const { depth = 12, force = false } = req.body;
 
       const game = await GameImportService.getGameById(userId, gameId);
       if (!game) {
@@ -713,6 +754,25 @@ export class IntegrationController {
           error: 'Game not found or access denied.',
         });
         return;
+      }
+
+      // Check for existing cached analysis if not forced
+      if (!force) {
+        const cached = await DashboardService.getGameAnalysis(userId, gameId);
+        if (cached && cached.summary?.moves && cached.summary.moves.length > 0) {
+          res.status(200).json({
+            success: true,
+            gameId: game.id,
+            cached: true,
+            analysis: {
+              success: true,
+              totalMoves: cached.summary.totalMoves || cached.summary.moves.length,
+              moves: cached.summary.moves,
+              summary: cached.summary.summary || cached.summary,
+            },
+          });
+          return;
+        }
       }
 
       if (!game.pgn || !game.pgn.trim()) {
@@ -726,7 +786,7 @@ export class IntegrationController {
       const numDepth = Math.max(8, Math.min(Number(depth) || 12, 18));
       const analysis = await stockfishService.analyzeGame(game.pgn.trim(), numDepth);
 
-      // Persist analysis results for dashboard aggregation
+      // Persist analysis results for dashboard aggregation and replay caching
       const userAccuracy = game.user_color === 'white'
         ? analysis.summary.whiteAccuracy
         : game.user_color === 'black'
@@ -757,12 +817,17 @@ export class IntegrationController {
         user_blunders: userCounts.blunder,
         user_mistakes: userCounts.mistake,
         user_inaccuracies: userCounts.inaccuracy,
-        summary: analysis.summary,
+        summary: {
+          summary: analysis.summary,
+          moves: analysis.moves,
+          totalMoves: analysis.totalMoves,
+        },
       });
 
       res.status(200).json({
         success: true,
         gameId: game.id,
+        cached: false,
         analysis,
       });
     } catch (err: any) {

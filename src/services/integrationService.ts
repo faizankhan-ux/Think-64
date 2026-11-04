@@ -306,20 +306,41 @@ export class IntegrationService {
   }
 
   /**
+   * Retrieves previously saved Stockfish analysis for an imported game.
+   */
+  public static async getGameAnalysis(gameId: string): Promise<GameAnalysisResult | null> {
+    try {
+      const headers = await this.getAuthHeaders();
+      const res = await fetch(`/api/games/imported/${gameId}/analysis`, { headers });
+      if (res.status === 404) {
+        return null;
+      }
+      const data = await this.parseResponse<{ analysis: GameAnalysisResult }>(
+        res,
+        'Failed to fetch game analysis.'
+      );
+      return data.analysis;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Dispatches imported game to Stockfish engine for move-by-move analysis.
    */
   public static async analyzeImportedGame(
     gameId: string,
-    depth: number = 12
+    depth: number = 12,
+    force: boolean = false
   ): Promise<GameAnalysisResult> {
     const headers = await this.getAuthHeaders();
     const res = await fetch(`/api/games/imported/${gameId}/analyze`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ depth }),
+      body: JSON.stringify({ depth, force }),
     });
 
-    const data = await this.parseResponse<{ analysis: GameAnalysisResult }>(
+    const data = await this.parseResponse<{ analysis: GameAnalysisResult; cached?: boolean }>(
       res,
       'Stockfish game analysis failed.'
     );

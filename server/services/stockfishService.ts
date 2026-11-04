@@ -6,6 +6,7 @@
 import { spawn, ChildProcess } from 'child_process';
 import { Chess } from 'chess.js';
 import path from 'path';
+import { OpeningBookService } from './openingBookService';
 
 export interface EnginePVLine {
   rank: number;
@@ -48,6 +49,16 @@ export interface EngineEvaluationResult {
   lines: EnginePVLine[];
 }
 
+export type MoveClassification =
+  | 'Book'
+  | 'Best'
+  | 'Excellent'
+  | 'Good'
+  | 'Inaccuracy'
+  | 'Mistake'
+  | 'Blunder'
+  | 'Forced';
+
 export interface MoveAnalysis {
   moveIndex: number;
   moveNumber: number;
@@ -58,10 +69,23 @@ export interface MoveAnalysis {
   fenAfter: string;
   evalBefore: { score: number | null; mate: number | null };
   evalAfter: { score: number | null; mate: number | null };
+  winProbabilityBefore: number;
+  winProbabilityAfter: number;
   centipawnLoss: number;
-  classification: 'Best' | 'Excellent' | 'Good' | 'Inaccuracy' | 'Mistake' | 'Blunder' | 'Book';
+  classification: MoveClassification;
   bestMove: { uci: string; san: string };
   comment?: string;
+  explanation: string;
+}
+
+export interface CriticalMoment {
+  moveIndex: number;
+  moveNumber: number;
+  turn: 'w' | 'b';
+  san: string;
+  classification: string;
+  description: string;
+  evalChange: number;
 }
 
 export interface GameAnalysisResult {
@@ -74,18 +98,10 @@ export interface GameAnalysisResult {
     whiteAvgCentipawnLoss: number;
     blackAvgCentipawnLoss: number;
     counts: {
-      white: { best: number; excellent: number; good: number; inaccuracy: number; mistake: number; blunder: number; book: number };
-      black: { best: number; excellent: number; good: number; inaccuracy: number; mistake: number; blunder: number; book: number };
+      white: { best: number; excellent: number; good: number; inaccuracy: number; mistake: number; blunder: number; book: number; forced: number };
+      black: { best: number; excellent: number; good: number; inaccuracy: number; mistake: number; blunder: number; book: number; forced: number };
     };
-    criticalMoments: Array<{
-      moveIndex: number;
-      moveNumber: number;
-      turn: 'w' | 'b';
-      san: string;
-      classification: string;
-      description: string;
-      evalChange: number;
-    }>;
+    criticalMoments: CriticalMoment[];
   };
 }
 
@@ -402,7 +418,7 @@ class StockfishService {
   }
 
   /**
-   * Full move-by-move game analysis.
+   * Full Chess.com-style move-by-move game analysis with Book, Forced, and quality classifications.
    */
   public async analyzeGame(pgn: string, depth: number = 12): Promise<GameAnalysisResult> {
     const game = new Chess();
@@ -425,47 +441,83 @@ class StockfishService {
     let blackLossTotal = 0;
     let whiteMovesCount = 0;
     let blackMovesCount = 0;
+    const whiteAccuracies: number[] = [];
+    const blackAccuracies: number[] = [];
 
     const counts = {
-      white: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, book: 0 },
-      black: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, book: 0 },
+      white: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, book: 0, forced: 0 },
+      black: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, book: 0, forced: 0 },
     };
 
-    const criticalMoments: GameAnalysisResult['summary']['criticalMoments'] = [];
+    const criticalMoments: CriticalMoment[] = [];
 
     // Analyze initial starting position
     let prevEval = await this.analyzePosition(replay.fen(), Math.min(depth, 14), 1);
+
+    // Track whether the game is currently within recognized opening book lines
+    let inBook = true;
 
     for (let i = 0; i < historyMoves.length; i++) {
       const m = historyMoves[i];
       const fenBefore = replay.fen();
       const turn = m.color as 'w' | 'b';
       const moveNumber = Math.floor(i / 2) + 1;
+      const uci = `${m.from}${m.to}${m.promotion || ''}`;
 
-      // Execute move
+      // Check number of legal moves to detect Forced moves (e.g. only 1 legal escape from check)
+      const legalMovesCount = replay.moves().length;
+      const isForced = legalMovesCount === 1;
+
+      // Check opening book membership using genuine opening database
+      let isBook = false;
+      let bookOpeningName: string | undefined;
+      if (inBook) {
+        const bookCheck = OpeningBookService.isBookMove(fenBefore, m.san, uci);
+        if (bookCheck.isBook) {
+          isBook = true;
+          bookOpeningName = bookCheck.openingName;
+        } else {
+          // Once a player deviates from theory, remaining moves are evaluated by engine
+          inBook = false;
+        }
+      }
+
+      // Execute move on authoritative board
       replay.move(m);
       const fenAfter = replay.fen();
 
-      // Analyze position after move
+      // Analyze position after move with Stockfish
       const currEval = await this.analyzePosition(fenAfter, Math.min(depth, 14), 1);
 
-      // Centipawn calculation from White's perspective
+      // Centipawn scores from White's perspective (+ White advantage, - Black advantage)
       const evalBeforeScore = this.normalizeEvalToCp(prevEval.score, prevEval.mate);
       const evalAfterScore = this.normalizeEvalToCp(currEval.score, currEval.mate);
 
-      // Check if move was the engine's recommended best move or ends the game with win
-      const wasEngineBest = prevEval.bestMove.san === m.san || prevEval.bestMove.uci === `${m.from}${m.to}${m.promotion || ''}`;
+      // Perspective scores for the side making the move
+      const sideBeforeScore = turn === 'w' ? evalBeforeScore : -evalBeforeScore;
+      const sideAfterScore = turn === 'w' ? evalAfterScore : -evalAfterScore;
 
-      // Centipawn loss is how much the player degraded their own position
+      // Calculate win probabilities from active player's perspective (0.0 to 1.0)
+      const winProbBefore = 1 / (1 + Math.pow(10, -sideBeforeScore / 400));
+      const winProbAfter = 1 / (1 + Math.pow(10, -sideAfterScore / 400));
+      const winProbLoss = Math.max(0, winProbBefore - winProbAfter);
+
+      // Check if move matches engine top recommendation or ends game
+      const wasEngineBest =
+        prevEval.bestMove.san === m.san ||
+        prevEval.bestMove.uci === uci ||
+        (m.san === prevEval.bestMove.san.replace('+', '')) ||
+        (m.san.startsWith(prevEval.bestMove.san));
+
+      // Calculate raw centipawn loss from active player's perspective
       let cpLoss = 0;
-      if (wasEngineBest || replay.isGameOver()) {
+      if (wasEngineBest || replay.isGameOver() || (sideBeforeScore > 25000 && sideAfterScore > 25000)) {
         cpLoss = 0;
-      } else if (turn === 'w') {
-        cpLoss = Math.max(0, evalBeforeScore - evalAfterScore);
       } else {
-        cpLoss = Math.max(0, evalAfterScore - evalBeforeScore);
+        cpLoss = Math.max(0, sideBeforeScore - sideAfterScore);
       }
 
+      // Track losses for ACPL calculation
       if (turn === 'w') {
         whiteLossTotal += cpLoss;
         whiteMovesCount++;
@@ -474,27 +526,31 @@ class StockfishService {
         blackMovesCount++;
       }
 
-      // Classification
-      let classification: MoveAnalysis['classification'] = 'Good';
-      const isEarlyBook = i < 8;
+      // Classification using Chess.com-style thresholds and logic
+      let classification: MoveClassification;
 
-      if (wasEngineBest || cpLoss <= 10) {
-        classification = isEarlyBook && cpLoss <= 10 ? 'Book' : 'Best';
-      } else if (cpLoss <= 30) {
+      if (isForced) {
+        classification = 'Forced';
+      } else if (isBook) {
+        classification = 'Book';
+      } else if (wasEngineBest || winProbLoss <= 0.005 || cpLoss <= 8) {
+        classification = 'Best';
+      } else if (winProbLoss <= 0.02 || cpLoss <= 25) {
         classification = 'Excellent';
-      } else if (cpLoss <= 70) {
+      } else if (winProbLoss <= 0.05 || cpLoss <= 60) {
         classification = 'Good';
-      } else if (cpLoss <= 150) {
+      } else if (winProbLoss <= 0.12 || cpLoss <= 140) {
         classification = 'Inaccuracy';
-      } else if (cpLoss <= 300) {
+      } else if (winProbLoss <= 0.22 || cpLoss <= 270) {
         classification = 'Mistake';
       } else {
         classification = 'Blunder';
       }
 
-      // Count metrics
+      // Update counters
       const playerCounts = turn === 'w' ? counts.white : counts.black;
-      if (classification === 'Book') playerCounts.book++;
+      if (classification === 'Forced') playerCounts.forced++;
+      else if (classification === 'Book') playerCounts.book++;
       else if (classification === 'Best') playerCounts.best++;
       else if (classification === 'Excellent') playerCounts.excellent++;
       else if (classification === 'Good') playerCounts.good++;
@@ -502,15 +558,45 @@ class StockfishService {
       else if (classification === 'Mistake') playerCounts.mistake++;
       else if (classification === 'Blunder') playerCounts.blunder++;
 
-      // Critical moment detection
-      if (cpLoss >= 180 || classification === 'Blunder' || (prevEval.mate && !currEval.mate)) {
+      // Chess.com standard move accuracy formula based on win probability loss
+      // Acc_i = 103.1668 * exp(-0.04354 * winProbLoss * 100) - 3.1668
+      if (!isForced) {
+        const moveAcc = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * winProbLoss * 100) - 3.1668));
+        if (turn === 'w') {
+          whiteAccuracies.push(moveAcc);
+        } else {
+          blackAccuracies.push(moveAcc);
+        }
+      }
+
+      // Generate insightful tactical explanation
+      const explanation = this.generateMoveExplanation({
+        classification,
+        playedSan: m.san,
+        bestSan: prevEval.bestMove.san,
+        cpLoss,
+        turn,
+        evalBeforeScore,
+        evalAfterScore,
+        evalBeforeMate: prevEval.mate,
+        evalAfterMate: currEval.mate,
+        bookOpeningName,
+      });
+
+      // Critical moment detection for decisive swings
+      if (
+        classification === 'Blunder' ||
+        classification === 'Mistake' ||
+        (prevEval.mate && !currEval.mate) ||
+        (!prevEval.mate && currEval.mate)
+      ) {
         criticalMoments.push({
           moveIndex: i,
           moveNumber,
           turn,
           san: m.san,
           classification,
-          description: `${turn === 'w' ? 'White' : 'Black'} played ${m.san}. Best was ${prevEval.bestMove.san} (${cpLoss > 0 ? `-${(cpLoss/100).toFixed(1)} pawns` : 'missed win'}).`,
+          description: explanation,
           evalChange: turn === 'w' ? -(cpLoss / 100) : (cpLoss / 100),
         });
       }
@@ -520,15 +606,18 @@ class StockfishService {
         moveNumber,
         turn,
         san: m.san,
-        uci: `${m.from}${m.to}${m.promotion || ''}`,
+        uci,
         fenBefore,
         fenAfter,
         evalBefore: { score: prevEval.score, mate: prevEval.mate },
         evalAfter: { score: currEval.score, mate: currEval.mate },
+        winProbabilityBefore: Math.round(winProbBefore * 1000) / 10,
+        winProbabilityAfter: Math.round(winProbAfter * 1000) / 10,
         centipawnLoss: cpLoss,
         classification,
         bestMove: { uci: prevEval.bestMove.uci, san: prevEval.bestMove.san },
         comment: classification === 'Blunder' ? `Blunder! Best was ${prevEval.bestMove.san}` : undefined,
+        explanation,
       });
 
       prevEval = currEval;
@@ -537,9 +626,14 @@ class StockfishService {
     const whiteAvgCp = whiteMovesCount > 0 ? Math.round(whiteLossTotal / whiteMovesCount) : 0;
     const blackAvgCp = blackMovesCount > 0 ? Math.round(blackLossTotal / blackMovesCount) : 0;
 
-    // Standard Chess.com style accuracy formula: 100 * exp(-0.004 * ACPL)
-    const whiteAccuracy = Math.max(10, Math.min(100, Math.round(100 * Math.exp(-0.0035 * whiteAvgCp))));
-    const blackAccuracy = Math.max(10, Math.min(100, Math.round(100 * Math.exp(-0.0035 * blackAvgCp))));
+    // Calculate final overall player accuracies
+    const whiteAccuracy = whiteAccuracies.length > 0
+      ? Math.round((whiteAccuracies.reduce((a, b) => a + b, 0) / whiteAccuracies.length) * 10) / 10
+      : 100;
+
+    const blackAccuracy = blackAccuracies.length > 0
+      ? Math.round((blackAccuracies.reduce((a, b) => a + b, 0) / blackAccuracies.length) * 10) / 10
+      : 100;
 
     return {
       success: true,
@@ -551,9 +645,74 @@ class StockfishService {
         whiteAvgCentipawnLoss: whiteAvgCp,
         blackAvgCentipawnLoss: blackAvgCp,
         counts,
-        criticalMoments: criticalMoments.slice(0, 6),
+        criticalMoments: criticalMoments.slice(0, 8),
       },
     };
+  }
+
+  /**
+   * Generates a clear, contextual human explanation for a move classification.
+   */
+  private generateMoveExplanation(params: {
+    classification: MoveClassification;
+    playedSan: string;
+    bestSan: string;
+    cpLoss: number;
+    turn: 'w' | 'b';
+    evalBeforeScore: number;
+    evalAfterScore: number;
+    evalBeforeMate: number | null;
+    evalAfterMate: number | null;
+    bookOpeningName?: string;
+  }): string {
+    const {
+      classification,
+      playedSan,
+      bestSan,
+      cpLoss,
+      evalBeforeMate,
+      evalAfterMate,
+      bookOpeningName,
+    } = params;
+
+    switch (classification) {
+      case 'Forced':
+        return 'This was the only legal move available in the position.';
+
+      case 'Book':
+        return bookOpeningName
+          ? `Standard opening book theory in the ${bookOpeningName}.`
+          : 'Standard established opening book theory.';
+
+      case 'Best':
+        return `The engine's top choice (${playedSan}), maintaining optimal coordination and advantage.`;
+
+      case 'Excellent':
+        return `An excellent move that preserves the evaluation without conceding ground to ${bestSan}.`;
+
+      case 'Good':
+        return `A solid move, though ${bestSan} provided a slightly more ambitious continuation.`;
+
+      case 'Inaccuracy':
+        return `An inaccuracy. Playing ${bestSan} was more precise, keeping tighter central control.`;
+
+      case 'Mistake':
+        return `A mistake conceding ${(cpLoss / 100).toFixed(1)} pawns. Playing ${bestSan} was significantly better.`;
+
+      case 'Blunder': {
+        if (evalBeforeMate !== null && evalAfterMate === null) {
+          return `Blunder! Missed a forced checkmate sequence with ${bestSan}.`;
+        }
+        if (evalBeforeMate === null && evalAfterMate !== null) {
+          return `Blunder! ${playedSan} allows an unavoidable checkmating attack. ${bestSan} was required to defend.`;
+        }
+        const pawnDrop = (cpLoss / 100).toFixed(1);
+        return `Blunder dropping ${pawnDrop} pawns of evaluation. Best move was ${bestSan} to maintain safety.`;
+      }
+
+      default:
+        return `Played ${playedSan}. Stockfish suggested ${bestSan}.`;
+    }
   }
 
   /**

@@ -6,13 +6,40 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Chess } from 'chess.js';
 import { ChessPiece } from './pieces';
-import { ChessboardPreferences } from '../../types/theme';
+import { ChessboardPreferences, BOARD_THEMES } from '../../types/theme';
 import { BoardState, PieceColor, PieceType, PromotionPrompt } from '../../types/chess';
 import { boardFromChess, findKingSquare, isPawnPromotion } from '../../lib/chessUtils';
 import { BestMoveArrow } from '../analysis/BestMoveArrow';
+import type { MoveClassification } from '../../types/engine';
 
 const STANDARD_FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const STANDARD_RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
+
+/**
+ * Chess.com-style classification indicator colors for the board overlay.
+ * Each entry provides a solid fill, a glow/shadow, and icon symbol for the
+ * small circular marker rendered on the destination square of a classified move.
+ */
+const CLASSIFICATION_INDICATOR: Record<
+  MoveClassification,
+  { fill: string; glow: string; icon: string; ring: string }
+> = {
+  Best:       { fill: '#22c55e', glow: 'rgba(34,197,94,0.55)',  icon: '★', ring: 'rgba(34,197,94,0.35)' },
+  Excellent:  { fill: '#14b8a6', glow: 'rgba(20,184,166,0.55)', icon: '◆', ring: 'rgba(20,184,166,0.35)' },
+  Good:       { fill: '#3b82f6', glow: 'rgba(59,130,246,0.55)', icon: '●', ring: 'rgba(59,130,246,0.35)' },
+  Book:       { fill: '#818cf8', glow: 'rgba(129,140,248,0.40)', icon: '♟', ring: 'rgba(129,140,248,0.20)' },
+  Forced:     { fill: '#94a3b8', glow: 'rgba(148,163,184,0.40)', icon: '□', ring: 'rgba(148,163,184,0.20)' },
+  Inaccuracy: { fill: '#eab308', glow: 'rgba(234,179,8,0.55)',  icon: '?!', ring: 'rgba(234,179,8,0.35)' },
+  Mistake:    { fill: '#f97316', glow: 'rgba(249,115,22,0.55)', icon: '?',  ring: 'rgba(249,115,22,0.35)' },
+  Blunder:    { fill: '#ef4444', glow: 'rgba(239,68,68,0.55)',  icon: '??', ring: 'rgba(239,68,68,0.35)' },
+};
+
+export interface MoveClassificationOverlay {
+  /** Destination square of the classified move, e.g. "e4" */
+  square: string;
+  /** The Stockfish classification for that move */
+  classification: MoveClassification;
+}
 
 export const PRESET_POSITIONS: Record<
   string,
@@ -59,6 +86,8 @@ export interface ChessboardProps {
   className?: string;
   presetKey?: string; // for preset preview or footer label
   bestMoveArrow?: { from: string; to: string } | null;
+  /** Chess.com-style classification indicator rendered on the destination square */
+  moveClassification?: MoveClassificationOverlay | null;
 }
 
 export const Chessboard: React.FC<ChessboardProps> = ({
@@ -79,6 +108,7 @@ export const Chessboard: React.FC<ChessboardProps> = ({
   className = '',
   presetKey,
   bestMoveArrow,
+  moveClassification,
 }) => {
   // If no external boardState is provided (e.g. preview mode in Hero or Settings Studio),
   // maintain an internal chess.js engine instance so it remains 100% interactive using real rules!
@@ -256,15 +286,21 @@ export const Chessboard: React.FC<ChessboardProps> = ({
     }
   };
 
+  const activePresetTheme = useMemo(() => {
+    return BOARD_THEMES.find((t) => t.id === preferences.themeId);
+  }, [preferences.themeId]);
+
   return (
     <div className={`flex flex-col items-center select-none ${className}`}>
       {/* Outer Board Frame */}
       <div
         className={`${getSizeClass()} aspect-square relative rounded-xl p-2.5 sm:p-3 transition-colors duration-300 shadow-2xl`}
         style={{
-          backgroundColor: preferences.darkSquare,
+          backgroundColor: preferences.themeId === 'blue_marble' ? '#1c2d3a' : preferences.darkSquare,
           backgroundImage: `linear-gradient(135deg, rgba(255,255,255,0.08) 0%, rgba(0,0,0,0.2) 100%)`,
-          boxShadow: '0 20px 40px -15px rgba(0,0,0,0.7), inset 0 1px 1px rgba(255,255,255,0.2)',
+          boxShadow: preferences.themeId === 'blue_marble'
+            ? '0 20px 40px -15px rgba(9, 20, 31, 0.8), inset 0 1px 1px rgba(255,255,255,0.2)'
+            : '0 20px 40px -15px rgba(0,0,0,0.7), inset 0 1px 1px rgba(255,255,255,0.2)',
         }}
       >
         {/* Inner 8x8 Grid */}
@@ -297,6 +333,9 @@ export const Chessboard: React.FC<ChessboardProps> = ({
                 : 'cursor-default';
 
               const baseColor = isLight ? preferences.lightSquare : preferences.darkSquare;
+              const squareTexture = !preferences.useCustomColors && activePresetTheme
+                ? (isLight ? activePresetTheme.lightTexture : activePresetTheme.darkTexture)
+                : undefined;
 
               return (
                 <div
@@ -324,7 +363,12 @@ export const Chessboard: React.FC<ChessboardProps> = ({
                     }
                   }}
                   className={`relative flex items-center justify-center transition-colors duration-150 select-none overflow-hidden ${cursorClass}`}
-                  style={{ backgroundColor: baseColor }}
+                  style={{
+                    backgroundColor: baseColor,
+                    backgroundImage: squareTexture ? `url(${squareTexture})` : undefined,
+                    backgroundSize: '100% 100%',
+                    backgroundRepeat: 'no-repeat',
+                  }}
                   data-square={square}
                 >
                   {/* Last Move Highlighting */}
@@ -348,6 +392,46 @@ export const Chessboard: React.FC<ChessboardProps> = ({
                       }}
                     />
                   )}
+
+                  {/* Chess.com-Style Move Classification Indicator */}
+                  {moveClassification &&
+                    moveClassification.square === square &&
+                    (() => {
+                      const ind = CLASSIFICATION_INDICATOR[moveClassification.classification];
+                      if (!ind) return null;
+                      return (
+                        <>
+                          {/* Subtle full-square tint */}
+                          <div
+                            className="absolute inset-0 pointer-events-none z-2 transition-opacity duration-200"
+                            style={{
+                              backgroundColor: ind.ring,
+                            }}
+                          />
+                          {/* Classification badge circle – top-right corner */}
+                          <div
+                            className="absolute pointer-events-none z-40 flex items-center justify-center"
+                            style={{
+                              top: '2px',
+                              right: '2px',
+                              width: '22px',
+                              height: '22px',
+                              borderRadius: '50%',
+                              backgroundColor: ind.fill,
+                              boxShadow: `0 0 8px ${ind.glow}, 0 2px 4px rgba(0,0,0,0.5)`,
+                              border: '2px solid rgba(255,255,255,0.85)',
+                              fontSize: '10px',
+                              fontWeight: 900,
+                              color: '#ffffff',
+                              lineHeight: 1,
+                              textShadow: '0 1px 2px rgba(0,0,0,0.5)',
+                            }}
+                          >
+                            {ind.icon}
+                          </div>
+                        </>
+                      );
+                    })()}
 
                   {/* Selected Square Highlight */}
                   {isSelected && (

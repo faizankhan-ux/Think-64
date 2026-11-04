@@ -51,13 +51,14 @@ export interface BestMoveResponse {
 }
 
 export type MoveClassification =
+  | 'Book'
   | 'Best'
   | 'Excellent'
   | 'Good'
   | 'Inaccuracy'
   | 'Mistake'
   | 'Blunder'
-  | 'Book';
+  | 'Forced';
 
 export interface MoveAnalysis {
   moveIndex: number;
@@ -69,10 +70,13 @@ export interface MoveAnalysis {
   fenAfter: string;
   evalBefore: { score: number | null; mate: number | null };
   evalAfter: { score: number | null; mate: number | null };
+  winProbabilityBefore?: number;
+  winProbabilityAfter?: number;
   centipawnLoss: number;
   classification: MoveClassification;
   bestMove: { uci: string; san: string };
   comment?: string;
+  explanation?: string;
 }
 
 export interface CriticalMoment {
@@ -95,8 +99,8 @@ export interface GameAnalysisResult {
     whiteAvgCentipawnLoss: number;
     blackAvgCentipawnLoss: number;
     counts: {
-      white: { best: number; excellent: number; good: number; inaccuracy: number; mistake: number; blunder: number; book: number };
-      black: { best: number; excellent: number; good: number; inaccuracy: number; mistake: number; blunder: number; book: number };
+      white: { best: number; excellent: number; good: number; inaccuracy: number; mistake: number; blunder: number; book: number; forced: number };
+      black: { best: number; excellent: number; good: number; inaccuracy: number; mistake: number; blunder: number; book: number; forced: number };
     };
     criticalMoments: CriticalMoment[];
   };

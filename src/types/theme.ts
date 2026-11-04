@@ -248,10 +248,15 @@ export const APP_THEMES: Record<AppThemeId, AppThemeConfig> = {
   },
 };
 
+import blueMarbleLight from '../assets/boards/blue_marble/light_square.png';
+import blueMarbleDark from '../assets/boards/blue_marble/dark_square.png';
+import blueMarbleBoard from '../assets/boards/blue_marble/board_8x8.png';
+
 export type BoardThemeId = 
   | 'classic_wood'
   | 'walnut'
   | 'marble'
+  | 'blue_marble'
   | 'emerald'
   | 'ocean_blue'
   | 'tournament_green'
@@ -265,9 +270,23 @@ export interface BoardThemePreset {
   darkSquare: string;
   description: string;
   previewBorder?: string;
+  lightTexture?: string;
+  darkTexture?: string;
+  boardTexture?: string;
 }
 
 export const BOARD_THEMES: BoardThemePreset[] = [
+  {
+    id: 'blue_marble',
+    name: 'Blue Marble 3D',
+    lightSquare: '#c2d7e5',
+    darkSquare: '#5284a3',
+    description: 'Handcrafted ocean marble with authentic 3D slate stone textures',
+    previewBorder: '#2c4659',
+    lightTexture: blueMarbleLight,
+    darkTexture: blueMarbleDark,
+    boardTexture: blueMarbleBoard,
+  },
   {
     id: 'classic_wood',
     name: 'Classic Wood',
@@ -326,7 +345,7 @@ export const BOARD_THEMES: BoardThemePreset[] = [
   },
 ];
 
-export type PieceStyleId = 'staunton' | 'modern' | 'minimal' | 'neo';
+export type PieceStyleId = 'staunton' | 'modern' | 'minimal' | 'neo' | 'metallic_3d';
 
 export interface PieceStyleConfig {
   id: PieceStyleId;
@@ -336,6 +355,12 @@ export interface PieceStyleConfig {
 }
 
 export const PIECE_STYLES: PieceStyleConfig[] = [
+  {
+    id: 'metallic_3d',
+    name: 'Metallic 3D Staunton',
+    subtitle: 'Chiseled Steel & Chrome',
+    description: 'Lustrous gunmetal steel and polished chrome 3D Staunton pieces with realistic beveled highlights.',
+  },
   {
     id: 'staunton',
     name: 'Classic Staunton',

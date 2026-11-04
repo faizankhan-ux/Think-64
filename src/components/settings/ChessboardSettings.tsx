@@ -169,7 +169,7 @@ export const ChessboardSettings: React.FC = () => {
               <h3 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-primary)]">
                 2. Chess Piece Styles
               </h3>
-              <span className="text-xs text-[var(--text-muted)]">4 Curated Vector Sets</span>
+              <span className="text-xs text-[var(--text-muted)]">5 Curated Sets</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

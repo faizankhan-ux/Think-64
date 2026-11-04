@@ -111,8 +111,11 @@ export class DashboardService {
       analyzed_at: new Date().toISOString(),
     };
 
+    // Store in memory cache (both by id and by game_id for fast lookup)
+    memoryAnalyses.set(fullRecord.id, fullRecord);
+    memoryAnalyses.set(`game_${record.user_id}_${record.game_id}`, fullRecord);
+
     if (!isServerSupabaseConfigured()) {
-      memoryAnalyses.set(fullRecord.id, fullRecord);
       return fullRecord;
     }
 
@@ -145,8 +148,44 @@ export class DashboardService {
       return data as GameAnalysisRecord;
     } catch (err) {
       console.warn('[DashboardService.saveAnalysis] Falling back to memory:', err);
-      memoryAnalyses.set(fullRecord.id, fullRecord);
       return fullRecord;
+    }
+  }
+
+  /**
+   * Retrieves stored analysis for a specific game and user.
+   */
+  public static async getGameAnalysis(userId: string, gameId: string): Promise<GameAnalysisRecord | null> {
+    // 1. Check in-memory store
+    const memKey = `game_${userId}_${gameId}`;
+    if (memoryAnalyses.has(memKey)) {
+      return memoryAnalyses.get(memKey)!;
+    }
+    for (const a of memoryAnalyses.values()) {
+      if (a.user_id === userId && (a.game_id === gameId || a.external_game_id === gameId)) {
+        return a;
+      }
+    }
+
+    if (!isServerSupabaseConfigured()) return null;
+
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('game_analyses')
+        .select('*')
+        .eq('user_id', userId)
+        .or(`game_id.eq.${gameId},external_game_id.eq.${gameId}`)
+        .maybeSingle();
+
+      if (error) throw error;
+      if (data) {
+        memoryAnalyses.set(memKey, data as GameAnalysisRecord);
+        return data as GameAnalysisRecord;
+      }
+      return null;
+    } catch (err) {
+      console.warn('[DashboardService.getGameAnalysis] Error:', err);
+      return null;
     }
   }
 
