@@ -9,7 +9,10 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
+// Check for dedicated service role key or secret key
+const supabaseServiceKey =
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  (process.env.VITE_SUPABASE_ANON_KEY?.startsWith('sb_secret_') ? process.env.VITE_SUPABASE_ANON_KEY : '');
 const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY || '';
 
 export const isServerSupabaseConfigured = (): boolean => {
@@ -17,7 +20,8 @@ export const isServerSupabaseConfigured = (): boolean => {
     Boolean(supabaseUrl) &&
     Boolean(supabaseServiceKey) &&
     !supabaseUrl.includes('placeholder') &&
-    !supabaseServiceKey.includes('placeholder')
+    !supabaseServiceKey.includes('placeholder') &&
+    !supabaseServiceKey.includes('your-supabase-service-role-key')
   );
 };
 

@@ -5,7 +5,7 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User, Session, AuthError } from '@supabase/supabase-js';
-import { supabase, isSupabaseConfigured, UserProfile } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, getSupabaseConfigError, UserProfile } from '../lib/supabase';
 
 interface AuthContextType {
   user: User | null;
@@ -13,12 +13,14 @@ interface AuthContextType {
   profile: UserProfile | null;
   isLoading: boolean;
   isConfigured: boolean;
+  configError: string | null;
   signIn: (email: string, password: string) => Promise<{ error: AuthError | Error | null }>;
   signUp: (
     email: string,
     password: string,
     username?: string
   ) => Promise<{ error: AuthError | Error | null; user: User | null }>;
+  signInWithGoogle: () => Promise<{ error: AuthError | Error | null }>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<{ error: AuthError | Error | null }>;
   updateProfile: (updates: Partial<UserProfile>) => Promise<{ error: Error | null }>;
@@ -35,15 +37,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const configured = isSupabaseConfigured();
+  const configError = getSupabaseConfigError();
 
   // Fetch or initialize user profile from public.profiles
-  const fetchProfile = async (userId: string, userEmail?: string) => {
+  const fetchProfile = async (userId: string, userEmail?: string, userMeta?: Record<string, any>) => {
     if (!configured) {
       // Local fallback profile
       setProfile({
         id: userId,
-        username: userEmail ? userEmail.split('@')[0] : 'ChessGrandmaster',
-        avatar_url: null,
+        username: userMeta?.full_name || userMeta?.name || (userEmail ? userEmail.split('@')[0] : 'ChessGrandmaster'),
+        avatar_url: userMeta?.avatar_url || userMeta?.picture || null,
       });
       return;
     }
@@ -56,11 +59,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .single();
 
       if (error && error.code === 'PGRST116') {
-        // Profile does not exist yet; create it
-        const fallbackUsername = userEmail ? userEmail.split('@')[0] : `user_${userId.slice(0, 4)}`;
+        // Profile does not exist yet; create it from metadata
+        const fallbackUsername =
+          userMeta?.full_name ||
+          userMeta?.name ||
+          userMeta?.user_name ||
+          (userEmail ? userEmail.split('@')[0] : `user_${userId.slice(0, 4)}`);
+        const avatarUrl = userMeta?.avatar_url || userMeta?.picture || null;
+
         const { data: newProfile } = await supabase
           .from('profiles')
-          .insert({ id: userId, username: fallbackUsername })
+          .insert({
+            id: userId,
+            username: fallbackUsername,
+            avatar_url: avatarUrl,
+          })
           .select()
           .single();
         if (newProfile) setProfile(newProfile);
@@ -75,11 +88,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     // 1. If Supabase is genuinely configured, listen to real Supabase Auth
     if (configured) {
-      supabase.auth.getSession().then(({ data: { session } }) => {
+      supabase.auth.getSession().then(({ data: { session }, error }) => {
+        if (error) {
+          console.warn('[Supabase Auth] getSession error:', error.message);
+        }
         setSession(session);
         setUser(session?.user ?? null);
         if (session?.user) {
-          fetchProfile(session.user.id, session.user.email);
+          fetchProfile(session.user.id, session.user.email, session.user.user_metadata);
         }
         setIsLoading(false);
       });
@@ -88,7 +104,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSession(session);
         setUser(session?.user ?? null);
         if (session?.user) {
-          fetchProfile(session.user.id, session.user.email);
+          fetchProfile(session.user.id, session.user.email, session.user.user_metadata);
         } else {
           setProfile(null);
         }
@@ -117,24 +133,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Sign in with Email and Password
   const signIn = async (email: string, password: string) => {
     if (!configured) {
-      // Emulate signin for preview testing when project credentials are not yet entered
-      const mockUser: User = {
-        id: 'demo-user-1234',
-        app_metadata: {},
-        user_metadata: { username: email.split('@')[0] },
-        aud: 'authenticated',
-        created_at: new Date().toISOString(),
-        email,
-      } as any;
-      const mockProfile: UserProfile = {
-        id: 'demo-user-1234',
-        username: email.split('@')[0],
-        avatar_url: null,
+      return {
+        error: new Error(
+          configError || 'Supabase is not configured with a valid public anon key.'
+        ),
       };
-      setUser(mockUser);
-      setProfile(mockProfile);
-      localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify({ user: mockUser, profile: mockProfile }));
-      return { error: null };
     }
 
     const { data, error } = await supabase.auth.signInWithPassword({
@@ -143,7 +146,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     if (data?.user) {
-      await fetchProfile(data.user.id, data.user.email);
+      await fetchProfile(data.user.id, data.user.email, data.user.user_metadata);
     }
 
     return { error };
@@ -152,23 +155,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Sign up with Email and Password
   const signUp = async (email: string, password: string, username?: string) => {
     if (!configured) {
-      const mockUser: User = {
-        id: `user-${Date.now()}`,
-        app_metadata: {},
-        user_metadata: { username: username || email.split('@')[0] },
-        aud: 'authenticated',
-        created_at: new Date().toISOString(),
-        email,
-      } as any;
-      const mockProfile: UserProfile = {
-        id: mockUser.id,
-        username: username || email.split('@')[0],
-        avatar_url: null,
+      return {
+        error: new Error(
+          configError || 'Supabase is not configured with a valid public anon key.'
+        ),
+        user: null,
       };
-      setUser(mockUser);
-      setProfile(mockProfile);
-      localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify({ user: mockUser, profile: mockProfile }));
-      return { error: null, user: mockUser };
     }
 
     const { data, error } = await supabase.auth.signUp({
@@ -182,10 +174,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     if (data?.user) {
-      await fetchProfile(data.user.id, data.user.email);
+      await fetchProfile(data.user.id, data.user.email, data.user.user_metadata);
     }
 
     return { error, user: data?.user ?? null };
+  };
+
+  // Sign in with Google OAuth
+  const signInWithGoogle = async () => {
+    if (!configured) {
+      return {
+        error: new Error(
+          configError || 'Supabase is not configured with a valid public anon key.'
+        ),
+      };
+    }
+
+    const redirectOrigin = window.location.origin;
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${redirectOrigin}`,
+        queryParams: {
+          access_type: 'offline',
+          prompt: 'consent',
+        },
+      },
+    });
+
+    return { error };
   };
 
   // Sign out
@@ -202,7 +219,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Password Reset
   const resetPassword = async (email: string) => {
     if (!configured) {
-      return { error: null };
+      return {
+        error: new Error(
+          configError || 'Supabase is not configured with a valid public anon key.'
+        ),
+      };
     }
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: `${window.location.origin}/reset-password`,
@@ -263,8 +284,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         profile,
         isLoading,
         isConfigured: configured,
+        configError,
         signIn,
         signUp,
+        signInWithGoogle,
         signOut,
         resetPassword,
         updateProfile,

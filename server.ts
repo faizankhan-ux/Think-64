@@ -12,6 +12,7 @@ import engineRoutes from './server/routes/engineRoutes';
 import integrationRoutes from './server/routes/integrationRoutes';
 import gameRoutes from './server/routes/gameRoutes';
 import dashboardRoutes from './server/routes/dashboardRoutes';
+import coachRoutes from './server/routes/coachRoutes';
 
 // Load environment variables
 dotenv.config();
@@ -63,7 +64,10 @@ app.use('/api/games', gameRoutes);
 // 7. Dashboard Overview & Training Tasks API
 app.use('/api/dashboard', dashboardRoutes);
 
-// 8. API 404 Guard: Ensure all unmatched /api/* requests return JSON 404, NEVER fall through to HTML!
+// 8. AI Coach (Mikhail Tal & Gemini) API
+app.use('/api/coach', coachRoutes);
+
+// 9. API 404 Guard: Ensure all unmatched /api/* requests return JSON 404, NEVER fall through to HTML!
 app.all('/api/*', (req: Request, res: Response) => {
   res.status(404).json({
     success: false,
