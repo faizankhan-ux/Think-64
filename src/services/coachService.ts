@@ -4,25 +4,9 @@
  */
 
 import { CoachMessage, SendCoachMessageParams, CoachChatResponse } from '../types/coach';
-import { supabase } from '../lib/supabase';
+import { getAuthHeaders } from '../lib/authHelper';
 
 const API_BASE = '/api/coach';
-
-async function getAuthHeader(): Promise<Record<string, string>> {
-  try {
-    const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token || 'demo-token';
-    return {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    };
-  } catch {
-    return {
-      Authorization: 'Bearer demo-token',
-      'Content-Type': 'application/json',
-    };
-  }
-}
 
 export const coachService = {
   /**
@@ -30,7 +14,7 @@ export const coachService = {
    */
   async getHistory(): Promise<CoachMessage[]> {
     try {
-      const headers = await getAuthHeader();
+      const headers = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/history`, {
         method: 'GET',
         headers,
@@ -52,7 +36,7 @@ export const coachService = {
    * Send user message to Mikhail Tal with optional FEN or Game reference
    */
   async sendMessage(params: SendCoachMessageParams): Promise<CoachChatResponse> {
-    const headers = await getAuthHeader();
+    const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE}/chat`, {
       method: 'POST',
       headers,
@@ -72,7 +56,7 @@ export const coachService = {
    */
   async clearHistory(): Promise<boolean> {
     try {
-      const headers = await getAuthHeader();
+      const headers = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/history`, {
         method: 'DELETE',
         headers,
@@ -84,4 +68,5 @@ export const coachService = {
     }
   },
 };
+
 

@@ -10,6 +10,12 @@ import { requireAuth, optionalAuth } from '../middleware/auth';
 const router = Router();
 
 // ==========================================
+// Account Overview & Batch Sync Routes
+// ==========================================
+router.get('/accounts', requireAuth, IntegrationController.getConnectedAccounts);
+router.post('/sync-all', requireAuth, IntegrationController.syncAll);
+
+// ==========================================
 // Lichess Routes (/api/integrations/lichess/...)
 // ==========================================
 router.get('/lichess/connect', optionalAuth, IntegrationController.connectLichess);

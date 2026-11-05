@@ -28,5 +28,8 @@ router.delete('/imported/:id', requireAuth, IntegrationController.deleteImported
 // POST /api/games/imported/:id/analyze - Dispatches game to Stockfish analysis
 router.post('/imported/:id/analyze', requireAuth, IntegrationController.analyzeImportedGame);
 
+// POST /api/games/save-bot-game - Saves a completed Play vs Bot game to Game Library
+router.post('/save-bot-game', requireAuth, IntegrationController.saveBotGame);
+
 export default router;
 

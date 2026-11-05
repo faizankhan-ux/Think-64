@@ -15,6 +15,7 @@ import { DashboardView } from './components/dashboard/DashboardView';
 import { AICoachView } from './components/coach/AICoachView';
 import { SettingsView } from './components/settings/SettingsView';
 import { PlayChessView } from './components/game/PlayChessView';
+import { PlayBotsView } from './components/bots/PlayBotsView';
 import { GameLibraryView } from './components/games/GameLibraryView';
 import { ImportedGameView } from './components/games/ImportedGameView';
 import { AuthView } from './components/auth/AuthView';
@@ -134,6 +135,13 @@ function AppContent() {
                   onCustomizeBoard={() => handleNavigate('chessboard')}
                   onOpenCoachHub={() => handleNavigate('coach')}
                   onPlayChess={() => handleNavigate('play')}
+                />
+              )}
+
+              {/* Play vs Real-PGN Grandmaster AI Bots */}
+              {currentTab === 'bots' && (
+                <PlayBotsView
+                  onNavigateToLibrary={() => handleNavigate('library')}
                 />
               )}
 

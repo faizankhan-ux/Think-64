@@ -65,6 +65,8 @@ export interface ConnectedAccountData {
   sync_status: 'idle' | 'syncing' | 'completed' | 'error';
   sync_error: string | null;
   games_imported: number;
+  avatar_url?: string | null;
+  ratings?: Record<string, any>;
 }
 
 // In-memory fallback repository for local offline development / sandbox demo mode
@@ -515,6 +517,8 @@ export class GameImportService {
     external_username: string;
     external_user_id?: string | null;
     access_token?: string | null;
+    avatar_url?: string | null;
+    ratings?: Record<string, any>;
   }): Promise<ConnectedAccountData> {
     const record: ConnectedAccountData = {
       id: `conn_${account.user_id}_${account.platform}`,
@@ -528,6 +532,8 @@ export class GameImportService {
       sync_status: 'idle',
       sync_error: null,
       games_imported: 0,
+      avatar_url: account.avatar_url || null,
+      ratings: account.ratings || {},
     };
 
     if (!isServerSupabaseConfigured()) {
@@ -536,18 +542,27 @@ export class GameImportService {
     }
 
     try {
+      const upsertPayload: Record<string, any> = {
+        user_id: account.user_id,
+        platform: account.platform,
+        external_username: account.external_username,
+        external_user_id: account.external_user_id || null,
+        access_token: account.access_token || null,
+        connected_at: new Date().toISOString(),
+        sync_status: 'idle',
+      };
+
+      if (account.avatar_url !== undefined) {
+        upsertPayload.avatar_url = account.avatar_url;
+      }
+      if (account.ratings !== undefined) {
+        upsertPayload.ratings = account.ratings;
+      }
+
       const { data, error } = await supabaseAdmin
         .from('connected_accounts')
         .upsert(
-          {
-            user_id: account.user_id,
-            platform: account.platform,
-            external_username: account.external_username,
-            external_user_id: account.external_user_id || null,
-            access_token: account.access_token || null,
-            connected_at: new Date().toISOString(),
-            sync_status: 'idle',
-          },
+          upsertPayload,
           {
             onConflict: 'user_id,platform',
           }

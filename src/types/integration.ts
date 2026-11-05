@@ -16,6 +16,13 @@ export interface ConnectedAccount {
   sync_status: 'idle' | 'syncing' | 'completed' | 'error';
   sync_error?: string | null;
   games_imported: number;
+  avatar_url?: string | null;
+  ratings?: {
+    rapid?: number;
+    blitz?: number;
+    bullet?: number;
+    classical?: number;
+  };
 }
 
 export interface ImportedGame {

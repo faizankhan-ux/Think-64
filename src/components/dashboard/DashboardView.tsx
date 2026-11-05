@@ -23,6 +23,7 @@ import { AnimatedCounter } from '../common/AnimatedCounter';
 import { DashboardSkeleton } from '../common/LoadingSkeletons';
 import { LiquidMetalButton } from '../ui/liquid-metal-button';
 import coachAlexei from '../../assets/images/coach_alexei_portrait_1793688050691.jpg';
+import { IntegrationService } from '../../services/integrationService';
 import {
   DashboardApiService,
   DashboardOverviewResponse,
@@ -47,6 +48,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [platform, setPlatform] = useState<PlatformFilter>('all');
   const [data, setData] = useState<DashboardOverviewResponse | null>(null);
   const [trainingTasks, setTrainingTasks] = useState<TrainingTask[]>([]);
+
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
 
   const fetchDashboard = useCallback(async (selectedPlatform: PlatformFilter) => {
     setIsLoading(true);
@@ -73,6 +77,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const handleRefresh = () => {
     fetchDashboard(platform);
+  };
+
+  const handleManualSync = async () => {
+    setIsSyncing(true);
+    setSyncFeedback(null);
+    try {
+      const res = await IntegrationService.syncAll();
+      setSyncFeedback(res.message || 'Game synchronization started.');
+      // Refresh dashboard after a short delay to display incoming games
+      setTimeout(() => {
+        fetchDashboard(platform);
+        setIsSyncing(false);
+      }, 3000);
+    } catch (err: any) {
+      setSyncFeedback(err.message || 'Failed to start sync.');
+      setIsSyncing(false);
+    }
   };
 
   const toggleTask = async (taskId: string) => {
@@ -289,6 +310,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
 
           <button
+            onClick={handleManualSync}
+            disabled={isSyncing}
+            className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--accent)]/30 bg-[var(--accent)]/10 hover:bg-[var(--accent)]/20 text-[var(--accent)] transition-colors cursor-pointer disabled:opacity-50"
+            title="Synchronize historical games from all connected accounts"
+          >
+            <RotateCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+            <span>{isSyncing ? 'Syncing...' : 'Refresh / Sync Games'}</span>
+          </button>
+
+          <button
             onClick={handleRefresh}
             className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             title="Refresh dashboard data"
@@ -298,6 +329,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Sync feedback notification */}
+      {syncFeedback && (
+        <div className="p-3 rounded-xl bg-[var(--accent)]/10 border border-[var(--accent)]/30 text-xs text-[var(--accent)] flex items-center justify-between">
+          <span>{syncFeedback}</span>
+          <button
+            onClick={() => setSyncFeedback(null)}
+            className="text-[10px] font-bold px-1 cursor-pointer opacity-70 hover:opacity-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* 4 Stat Cards with Animated Counters */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

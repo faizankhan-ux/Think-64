@@ -231,19 +231,17 @@ export class DashboardService {
     for (const platform of platforms) {
       const account = await GameImportService.getConnectedAccount(userId, platform);
       if (account) {
-        let ratings: PlatformRatings = {};
+        let ratings: PlatformRatings = account.ratings || {};
 
-        // Try to fetch live ratings
-        if (platform === 'chesscom') {
+        // Try to fetch live ratings if not already cached
+        if (platform === 'chesscom' && (!ratings || Object.keys(ratings).length === 0)) {
           ratings = await this.fetchChessComRatings(account.external_username);
         }
-        // For Lichess, ratings are stored during OAuth profile fetch
-        // We'd need the access token which is stored in the account
 
         accounts.push({
           platform,
           username: account.external_username,
-          avatar_url: (account as any).avatar_url || null,
+          avatar_url: account.avatar_url || null,
           ratings,
           games_imported: account.games_imported || 0,
           connected_at: account.connected_at,

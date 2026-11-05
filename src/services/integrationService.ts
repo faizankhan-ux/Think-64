@@ -4,6 +4,7 @@
  */
 
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { getAuthHeaders } from '../lib/authHelper';
 import {
   ConnectedAccount,
   ImportedGame,
@@ -18,39 +19,7 @@ export class IntegrationService {
    * Helper: Resolves authorization header from active Supabase session or demo storage.
    */
   private static async getAuthHeaders(): Promise<Record<string, string>> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    };
-
-    if (isSupabaseConfigured()) {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.access_token) {
-          headers['Authorization'] = `Bearer ${session.access_token}`;
-          return headers;
-        }
-      } catch (err) {
-        console.warn('[IntegrationService] Failed to get session token:', err);
-      }
-    }
-
-    // Check demo user in localStorage
-    try {
-      const demoStorage = localStorage.getItem('grandmaster_ai_demo_session');
-      if (demoStorage) {
-        const parsed = JSON.parse(demoStorage);
-        if (parsed.user?.id) {
-          headers['Authorization'] = `Bearer ${parsed.user.id}`;
-          return headers;
-        }
-      }
-    } catch {
-      // ignore
-    }
-
-    headers['Authorization'] = 'Bearer grandmaster-demo-id';
-    return headers;
+    return await getAuthHeaders();
   }
 
   /**
@@ -75,6 +44,43 @@ export class IntegrationService {
       throw new Error(data.error || defaultErrorMsg);
     }
     return data as T;
+  }
+
+  // ============================================================================
+  // ACCOUNT AGGREGATION & SYNC-ALL METHODS
+  // ============================================================================
+
+  /**
+   * Fetches all connected accounts for the current user.
+   */
+  public static async getConnectedAccounts(): Promise<ConnectedAccount[]> {
+    try {
+      const headers = await this.getAuthHeaders();
+      const res = await fetch('/api/integrations/accounts', { headers });
+      const data = await this.parseResponse<{ accounts: ConnectedAccount[] }>(
+        res,
+        'Failed to fetch connected accounts.'
+      );
+      return data.accounts || [];
+    } catch (err) {
+      console.warn('[IntegrationService.getConnectedAccounts]:', err);
+      return [];
+    }
+  }
+
+  /**
+   * Triggers manual synchronization for all connected accounts.
+   */
+  public static async syncAll(): Promise<{ started: string[]; message: string }> {
+    const headers = await this.getAuthHeaders();
+    const res = await fetch('/api/integrations/sync-all', {
+      method: 'POST',
+      headers,
+    });
+    return await this.parseResponse<{ started: string[]; message: string }>(
+      res,
+      'Failed to trigger synchronization.'
+    );
   }
 
   // ============================================================================
@@ -345,5 +351,28 @@ export class IntegrationService {
       'Stockfish game analysis failed.'
     );
     return data.analysis;
+  }
+
+  /**
+   * Saves a completed vs-Bot game to the database so it appears in Game Library and can be reviewed.
+   */
+  public static async saveBotGame(gameData: {
+    botName: string;
+    botElo: number;
+    playerColor: 'white' | 'black';
+    result: string;
+    termination: string;
+    pgn: string;
+    timeControl: string;
+    timeClass: string;
+  }): Promise<{ game: ImportedGame }> {
+    const headers = await this.getAuthHeaders();
+    const res = await fetch('/api/games/save-bot-game', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(gameData),
+    });
+
+    return await this.parseResponse<{ game: ImportedGame }>(res, 'Failed to save bot game.');
   }
 }

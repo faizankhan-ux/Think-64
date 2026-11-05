@@ -50,6 +50,114 @@ export class IntegrationController {
     return `${appUrl.replace(/\/$/, '')}/api/integrations/lichess/callback`;
   }
 
+  /**
+   * GET /api/integrations/accounts
+   * Lists all connected accounts for the authenticated user
+   */
+  public static async getConnectedAccounts(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = req.userId!;
+      const platforms: ('lichess' | 'chesscom')[] = ['lichess', 'chesscom'];
+      const results = [];
+
+      for (const platform of platforms) {
+        const account = await GameImportService.getConnectedAccount(userId, platform);
+        if (account) {
+          results.push({
+            id: account.id,
+            platform: account.platform,
+            external_username: account.external_username,
+            connected_at: account.connected_at,
+            last_synced_at: account.last_synced_at,
+            sync_status: account.sync_status,
+            sync_error: account.sync_error,
+            games_imported: account.games_imported || 0,
+            avatar_url: account.avatar_url || null,
+            ratings: account.ratings || {},
+          });
+        }
+      }
+
+      res.status(200).json({
+        success: true,
+        accounts: results,
+      });
+    } catch (err: any) {
+      console.error('[IntegrationController.getConnectedAccounts Error]:', err);
+      res.status(500).json({ success: false, error: err.message || 'Failed to fetch connected accounts.' });
+    }
+  }
+
+  /**
+   * POST /api/integrations/sync-all
+   * Triggers manual synchronization for all connected accounts of the authenticated user
+   */
+  public static async syncAll(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = req.userId!;
+      const lichessAccount = await GameImportService.getConnectedAccount(userId, 'lichess');
+      const chessComAccount = await GameImportService.getConnectedAccount(userId, 'chesscom');
+
+      if (!lichessAccount && !chessComAccount) {
+        res.status(400).json({
+          success: false,
+          error: 'No connected chess accounts found. Connect Chess.com or Lichess first.',
+        });
+        return;
+      }
+
+      const started: string[] = [];
+
+      if (lichessAccount) {
+        const progressKey = `${userId}_lichess`;
+        if (userSyncProgress.get(progressKey)?.status !== 'syncing') {
+          userSyncProgress.set(progressKey, {
+            platform: 'lichess',
+            status: 'syncing',
+            totalFound: 0,
+            imported: 0,
+            duplicates: 0,
+            startedAt: new Date().toISOString(),
+          });
+          IntegrationController.runLichessSync(
+            userId,
+            lichessAccount.external_username,
+            lichessAccount.access_token || undefined,
+            200
+          ).catch((err) => console.error('[Background Lichess Sync Error]:', err));
+          started.push('lichess');
+        }
+      }
+
+      if (chessComAccount) {
+        const progressKey = `${userId}_chesscom`;
+        if (userSyncProgress.get(progressKey)?.status !== 'syncing') {
+          userSyncProgress.set(progressKey, {
+            platform: 'chesscom',
+            status: 'syncing',
+            totalFound: 0,
+            imported: 0,
+            duplicates: 0,
+            startedAt: new Date().toISOString(),
+          });
+          IntegrationController.runChessComSync(userId, chessComAccount.external_username).catch(
+            (err) => console.error('[Background Chess.com Sync Error]:', err)
+          );
+          started.push('chesscom');
+        }
+      }
+
+      res.status(202).json({
+        success: true,
+        message: started.length > 0 ? `Sync started for: ${started.join(', ')}` : 'Sync already active for connected platforms.',
+        started,
+      });
+    } catch (err: any) {
+      console.error('[IntegrationController.syncAll Error]:', err);
+      res.status(500).json({ success: false, error: err.message || 'Failed to start sync.' });
+    }
+  }
+
   // ============================================================================
   // LICHESS INTEGRATION
   // ============================================================================
@@ -137,6 +245,15 @@ export class IntegrationController {
       // Fetch user profile from Lichess
       const profile = await LichessService.getProfile(tokenResult.accessToken);
 
+      // Extract ratings from Lichess perfs
+      const lichessRatings: Record<string, number> = {};
+      if (profile.perfs) {
+        if (profile.perfs.rapid?.rating) lichessRatings.rapid = profile.perfs.rapid.rating;
+        if (profile.perfs.blitz?.rating) lichessRatings.blitz = profile.perfs.blitz.rating;
+        if (profile.perfs.bullet?.rating) lichessRatings.bullet = profile.perfs.bullet.rating;
+        if (profile.perfs.classical?.rating) lichessRatings.classical = profile.perfs.classical.rating;
+      }
+
       // Persist connected account
       await GameImportService.upsertConnectedAccount({
         user_id: stateData.userId,
@@ -144,6 +261,7 @@ export class IntegrationController {
         external_username: profile.username,
         external_user_id: profile.id,
         access_token: tokenResult.accessToken,
+        ratings: lichessRatings,
       });
 
       console.log(`[Lichess OAuth] Successfully connected account "${profile.username}" for user "${stateData.userId}"`);
@@ -383,12 +501,17 @@ export class IntegrationController {
         return;
       }
 
+      // Fetch live ratings for Chess.com user
+      const liveRatings = await DashboardService.fetchChessComRatings(profile.username);
+
       // Persist connected account
       const account = await GameImportService.upsertConnectedAccount({
         user_id: userId,
         platform: 'chesscom',
         external_username: profile.username,
         external_user_id: profile.id,
+        avatar_url: profile.avatarUrl || null,
+        ratings: liveRatings,
       });
 
       console.log(`[Chess.com] Connected account "${profile.username}" for user ${userId}`);
@@ -838,5 +961,78 @@ export class IntegrationController {
       });
     }
   }
+
+  /**
+   * POST /api/games/save-bot-game
+   * Saves a completed bot game to the user's game library.
+   */
+  public static async saveBotGame(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = req.userId!;
+      const {
+        botName,
+        botElo,
+        playerColor,
+        result,
+        termination,
+        pgn,
+        timeControl,
+        timeClass,
+      } = req.body;
+
+      if (!pgn || !pgn.trim()) {
+        res.status(400).json({ success: false, error: 'PGN is required to save game.' });
+        return;
+      }
+
+      const externalGameId = `bot_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const isPlayerWhite = playerColor === 'white';
+
+      const normalizedGame: NormalizedGame = {
+        user_id: userId,
+        platform: 'chesscom', // Store under standard platform so it integrates with existing game queries
+        external_game_id: externalGameId,
+        external_game_url: null,
+        pgn: pgn.trim(),
+        white_player: isPlayerWhite ? 'You' : `${botName} (Bot)`,
+        black_player: isPlayerWhite ? `${botName} (Bot)` : 'You',
+        white_rating: isPlayerWhite ? null : Number(botElo) || 1200,
+        black_rating: isPlayerWhite ? Number(botElo) || 1200 : null,
+        user_color: isPlayerWhite ? 'white' : 'black',
+        result: result || '*',
+        played_at: new Date().toISOString(),
+        time_control: timeControl || '10+0',
+        time_class: timeClass || 'rapid',
+        opening_name: null,
+        eco_code: null,
+        is_rated: false,
+        variant: 'vs_bot',
+        termination: termination || 'Normal',
+        starting_fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        final_fen: null,
+      };
+
+      const saveRes = await GameImportService.saveGamesBatch([normalizedGame]);
+
+      // Fetch the saved game record
+      const savedGames = await GameImportService.getImportedGames(userId, {
+        limit: 1,
+        search: externalGameId,
+      });
+
+      const gameRecord = savedGames.games[0] || normalizedGame;
+
+      res.status(201).json({
+        success: true,
+        message: 'Bot game saved successfully to Game Library.',
+        game: gameRecord,
+        inserted: saveRes.inserted,
+      });
+    } catch (err: any) {
+      console.error('[IntegrationController.saveBotGame Error]:', err);
+      res.status(500).json({ success: false, error: err.message || 'Failed to save bot game.' });
+    }
+  }
 }
+
 

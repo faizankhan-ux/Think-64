@@ -4,6 +4,7 @@
  */
 
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { getAuthHeaders } from '../lib/authHelper';
 
 export type PlatformFilter = 'all' | 'lichess' | 'chesscom';
 
@@ -84,39 +85,7 @@ export class DashboardApiService {
    * Resolves auth headers from active session.
    */
   private static async getAuthHeaders(): Promise<Record<string, string>> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    };
-
-    if (isSupabaseConfigured()) {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.access_token) {
-          headers['Authorization'] = `Bearer ${session.access_token}`;
-          return headers;
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    // Demo fallback
-    try {
-      const demoStorage = localStorage.getItem('grandmaster_ai_demo_session');
-      if (demoStorage) {
-        const parsed = JSON.parse(demoStorage);
-        if (parsed.user?.id) {
-          headers['Authorization'] = `Bearer ${parsed.user.id}`;
-          return headers;
-        }
-      }
-    } catch {
-      // ignore
-    }
-
-    headers['Authorization'] = 'Bearer grandmaster-demo-id';
-    return headers;
+    return await getAuthHeaders();
   }
 
   /**
