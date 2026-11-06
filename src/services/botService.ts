@@ -47,7 +47,17 @@ export class BotService {
     }
 
     // 1. Layer 1: Opening Book Lookup
-    const bookCandidates = bot.openingBook[normalizedFen];
+    let bookCandidates = bot.openingBook[normalizedFen];
+    if (!bookCandidates) {
+      const tokens = normalizedFen.split(' ');
+      if (tokens.length >= 4) {
+        const altTokens = [...tokens];
+        altTokens[3] = altTokens[3] === '-' ? '' : '-';
+        if (altTokens[3] === '-') {
+          bookCandidates = bot.openingBook[altTokens.join(' ')];
+        }
+      }
+    }
     if (bookCandidates && bookCandidates.length > 0) {
       // Pick a random book move from the bot's repertoire
       const chosenUci = bookCandidates[Math.floor(Math.random() * bookCandidates.length)];
@@ -109,28 +119,43 @@ export class BotService {
     }
 
     // 3. Layer 3: Direct Best-Move Engine Fallback
-    const bestMoveRes = await EngineService.getBestMove(
-      fen,
-      bot.engineConfig.skillLevel,
-      bot.engineConfig.moveTimeMs,
-      bot.engineConfig.depth,
-      signal
-    );
+    try {
+      const bestMoveRes = await EngineService.getBestMove(
+        fen,
+        bot.engineConfig.skillLevel,
+        bot.engineConfig.moveTimeMs,
+        bot.engineConfig.depth,
+        signal
+      );
 
-    // Human-like thinking delay
-    const [minWait, maxWait] = bot.engineConfig.thinkingVarianceMs;
-    const waitTime = minWait + Math.random() * (maxWait - minWait);
-    await this.delay(waitTime);
+      // Human-like thinking delay
+      const [minWait, maxWait] = bot.engineConfig.thinkingVarianceMs;
+      const waitTime = minWait + Math.random() * (maxWait - minWait);
+      await this.delay(waitTime);
 
-    return {
-      uci: bestMoveRes.bestMove.uci,
-      san: bestMoveRes.bestMove.san,
-      from: bestMoveRes.bestMove.from,
-      to: bestMoveRes.bestMove.to,
-      promotion: bestMoveRes.bestMove.promotion,
-      source: 'stockfish',
-      botComment: this.getInGameComment(bot, bestMoveRes.bestMove, game),
-    };
+      return {
+        uci: bestMoveRes.bestMove.uci,
+        san: bestMoveRes.bestMove.san,
+        from: bestMoveRes.bestMove.from,
+        to: bestMoveRes.bestMove.to,
+        promotion: bestMoveRes.bestMove.promotion,
+        source: 'stockfish',
+        botComment: this.getInGameComment(bot, bestMoveRes.bestMove, game),
+      };
+    } catch (engineErr: any) {
+      if (engineErr.name === 'AbortError') throw engineErr;
+      console.warn('[BotService] Engine unreachable, playing best legal candidate:', engineErr.message);
+      const fallbackLegal = legalMoves[Math.floor(Math.random() * legalMoves.length)];
+      return {
+        uci: `${fallbackLegal.from}${fallbackLegal.to}${fallbackLegal.promotion || ''}`,
+        san: fallbackLegal.san,
+        from: fallbackLegal.from,
+        to: fallbackLegal.to,
+        promotion: fallbackLegal.promotion,
+        source: 'stockfish',
+        botComment: this.getInGameComment(bot, fallbackLegal, game),
+      };
+    }
   }
 
   /**

@@ -365,6 +365,7 @@ export class IntegrationService {
     pgn: string;
     timeControl: string;
     timeClass: string;
+    variant?: string;
   }): Promise<{ game: ImportedGame }> {
     const headers = await this.getAuthHeaders();
     const res = await fetch('/api/games/save-bot-game', {

@@ -14,6 +14,7 @@ import {
   Zap,
   Target,
   ChevronRight,
+  EyeOff,
 } from 'lucide-react';
 import { AnimatedCounter } from '../common/AnimatedCounter';
 import { Chessboard } from '../chessboard/Chessboard';
@@ -26,6 +27,7 @@ interface LandingHeroProps {
   onCustomizeBoard: () => void;
   onOpenCoachHub: () => void;
   onPlayChess?: () => void;
+  onOpenBlindfold?: () => void;
 }
 
 export const LandingHero: React.FC<LandingHeroProps> = ({
@@ -33,6 +35,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
   onCustomizeBoard,
   onOpenCoachHub,
   onPlayChess,
+  onOpenBlindfold,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const { preferences } = useChessboard();
@@ -112,6 +115,18 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
                 onClick={onPlayChess || onExploreDashboard}
                 icon={<ArrowRight className="w-4 h-4 text-emerald-400" />}
               />
+
+              {onOpenBlindfold && (
+                <motion.button
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.98 }}
+                  onClick={onOpenBlindfold}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-violet-500/30 bg-violet-500/10 hover:bg-violet-500/20 text-violet-300 font-medium text-sm transition-all cursor-pointer shadow-lg"
+                >
+                  <EyeOff className="w-4 h-4 text-violet-400" />
+                  <span>Blindfold Chess</span>
+                </motion.button>
+              )}
 
               <motion.button
                 whileHover={{ scale: 1.02 }}

@@ -16,6 +16,7 @@ import {
   Library,
   Swords,
   Bot,
+  EyeOff,
 } from 'lucide-react';
 
 import { useAuth } from '../../context/AuthContext';
@@ -36,11 +37,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { user, profile } = useAuth();
   const menuItems = [
     { id: 'landing', label: 'Overview', icon: Compass, badge: 'Home' },
-    { id: 'bots', label: 'Play vs Bots', icon: Bot, badge: '4 AIs' },
+    { id: 'blindfold', label: 'Blindfold Chess', icon: EyeOff, badge: 'Voice' },
+    { id: 'bots', label: 'Play vs Bots', icon: Bot, badge: '5 AIs' },
     { id: 'play', label: 'Play Sandbox', icon: Swords, badge: 'Rules' },
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, badge: 'Active' },
     { id: 'library', label: 'Game Library', icon: Library, badge: 'Import' },
-    { id: 'coach', label: 'AI Coach Hub', icon: BrainCircuit, badge: 'GM Alexei' },
+    { id: 'coach', label: 'AI Coach Hub', icon: BrainCircuit, badge: 'GM Tal' },
     { id: 'chessboard', label: 'Board Appearance', icon: Sliders, badge: 'New' },
     { id: 'themes', label: 'Theme Studio', icon: Palette, badge: '7 Themes' },
   ];

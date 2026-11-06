@@ -978,6 +978,7 @@ export class IntegrationController {
         pgn,
         timeControl,
         timeClass,
+        variant,
       } = req.body;
 
       if (!pgn || !pgn.trim()) {
@@ -1006,7 +1007,7 @@ export class IntegrationController {
         opening_name: null,
         eco_code: null,
         is_rated: false,
-        variant: 'vs_bot',
+        variant: variant || 'vs_bot',
         termination: termination || 'Normal',
         starting_fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
         final_fen: null,

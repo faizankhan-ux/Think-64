@@ -16,6 +16,7 @@ import { AICoachView } from './components/coach/AICoachView';
 import { SettingsView } from './components/settings/SettingsView';
 import { PlayChessView } from './components/game/PlayChessView';
 import { PlayBotsView } from './components/bots/PlayBotsView';
+import { BlindfoldChessView } from './components/blindfold/BlindfoldChessView';
 import { GameLibraryView } from './components/games/GameLibraryView';
 import { ImportedGameView } from './components/games/ImportedGameView';
 import { AuthView } from './components/auth/AuthView';
@@ -31,6 +32,7 @@ import {
   Palette,
   Swords,
   Library,
+  EyeOff,
 } from 'lucide-react';
 
 function AppContent() {
@@ -135,12 +137,20 @@ function AppContent() {
                   onCustomizeBoard={() => handleNavigate('chessboard')}
                   onOpenCoachHub={() => handleNavigate('coach')}
                   onPlayChess={() => handleNavigate('play')}
+                  onOpenBlindfold={() => handleNavigate('blindfold')}
                 />
               )}
 
               {/* Play vs Real-PGN Grandmaster AI Bots */}
               {currentTab === 'bots' && (
                 <PlayBotsView
+                  onNavigateToLibrary={() => handleNavigate('library')}
+                />
+              )}
+
+              {/* Blindfold Chess with Voice-Based Moves */}
+              {currentTab === 'blindfold' && (
+                <BlindfoldChessView
                   onNavigateToLibrary={() => handleNavigate('library')}
                 />
               )}
@@ -240,6 +250,7 @@ function AppContent() {
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] flex items-center justify-around py-2 px-1">
         {[
           { id: 'landing', label: 'Home', icon: Compass },
+          { id: 'blindfold', label: 'Blindfold', icon: EyeOff },
           { id: 'play', label: 'Play', icon: Swords },
           { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
           { id: 'library', label: 'Library', icon: Library },
