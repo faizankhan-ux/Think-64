@@ -3,13 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Chess } from 'chess.js';
 import { ChessPiece } from './pieces';
 import { ChessboardPreferences, BOARD_THEMES } from '../../types/theme';
 import { BoardState, PieceColor, PieceType, PromotionPrompt } from '../../types/chess';
 import { boardFromChess, findKingSquare, isPawnPromotion } from '../../lib/chessUtils';
 import { BestMoveArrow } from '../analysis/BestMoveArrow';
+import { UserArrows, DrawnArrow } from './UserArrows';
 import type { MoveClassification } from '../../types/engine';
 
 const STANDARD_FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
@@ -88,7 +89,12 @@ export interface ChessboardProps {
   bestMoveArrow?: { from: string; to: string } | null;
   /** Chess.com-style classification indicator rendered on the destination square */
   moveClassification?: MoveClassificationOverlay | null;
+  /** Key that changes when a new game starts; triggers arrow clear */
+  gameKey?: string | number;
 }
+
+/** Rotating color palette for user-drawn arrows */
+const ARROW_COLORS = ['#10b981', '#d97706', '#2563eb', '#c026d3', '#e11d48'];
 
 export const Chessboard: React.FC<ChessboardProps> = ({
   preferences,
@@ -109,6 +115,7 @@ export const Chessboard: React.FC<ChessboardProps> = ({
   presetKey,
   bestMoveArrow,
   moveClassification,
+  gameKey,
 }) => {
   // If no external boardState is provided (e.g. preview mode in Hero or Settings Studio),
   // maintain an internal chess.js engine instance so it remains 100% interactive using real rules!
@@ -127,6 +134,55 @@ export const Chessboard: React.FC<ChessboardProps> = ({
     to: 'c4',
   });
   const [internalPromotion, setInternalPromotion] = useState<PromotionPrompt | null>(null);
+
+  // ── Arrow Drawing State ───────────────────────────────────────────────────
+  const [arrows, setArrows] = useState<DrawnArrow[]>([]);
+  const [drawingFrom, setDrawingFrom] = useState<string | null>(null);
+
+  /** Clear all drawn arrows when a new game starts (gameKey or presetKey changes). */
+  useEffect(() => {
+    setArrows([]);
+  }, [gameKey, presetKey]);
+
+  const getNextArrowColor = useCallback(
+    (currentArrows: DrawnArrow[]) => ARROW_COLORS[currentArrows.length % ARROW_COLORS.length],
+    []
+  );
+
+  const handleSquareRightMouseDown = useCallback((square: string, e: React.MouseEvent) => {
+    if (e.button !== 2) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDrawingFrom(square);
+  }, []);
+
+  const handleSquareRightMouseUp = useCallback((square: string, e: React.MouseEvent) => {
+    if (e.button !== 2) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDrawingFrom(prev => {
+      if (!prev) return null;
+      if (prev === square) {
+        // Same-square right-click: remove any arrow touching this square
+        setArrows(a => a.filter(arr => arr.from !== square && arr.to !== square));
+        return null;
+      }
+      setArrows(existingArrows => {
+        const idx = existingArrows.findIndex(a => a.from === prev && a.to === square);
+        if (idx >= 0) {
+          // Toggle off existing arrow
+          return existingArrows.filter((_, i) => i !== idx);
+        }
+        return [...existingArrows, { from: prev, to: square, color: getNextArrowColor(existingArrows) }];
+      });
+      return null;
+    });
+  }, [getNextArrowColor]);
+
+  const handleBoardMouseLeave = useCallback(() => {
+    setDrawingFrom(null);
+  }, []);
+  // ─────────────────────────────────────────────────────────────────────────
 
   // Sync internal engine when presetKey changes in preview mode
   useEffect(() => {
@@ -304,7 +360,10 @@ export const Chessboard: React.FC<ChessboardProps> = ({
         }}
       >
         {/* Inner 8x8 Grid */}
-        <div className="w-full h-full grid grid-cols-8 grid-rows-8 rounded-md overflow-hidden relative border border-black/20 shadow-inner">
+        <div
+          className="w-full h-full grid grid-cols-8 grid-rows-8 rounded-md overflow-hidden relative border border-black/20 shadow-inner"
+          onMouseLeave={handleBoardMouseLeave}
+        >
           {ranks.map((rank, rankIdx) =>
             files.map((file, fileIdx) => {
               const square = `${file}${rank}`;
@@ -337,10 +396,16 @@ export const Chessboard: React.FC<ChessboardProps> = ({
                 ? (isLight ? activePresetTheme.lightTexture : activePresetTheme.darkTexture)
                 : undefined;
 
+              // Highlight the arrow origin square while drawing
+              const isArrowOrigin = drawingFrom === square;
+
               return (
                 <div
                   key={square}
                   onClick={() => handleCellClick(square)}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onMouseDown={(e) => handleSquareRightMouseDown(square, e)}
+                  onMouseUp={(e) => handleSquareRightMouseUp(square, e)}
                   draggable={interactive && Boolean(isCurrentTurnPiece)}
                   onDragStart={(e) => {
                     if (!interactive || !isCurrentTurnPiece) return;
@@ -379,6 +444,14 @@ export const Chessboard: React.FC<ChessboardProps> = ({
                         backgroundColor: 'rgba(234, 179, 8, 0.32)',
                         boxShadow: isLastMoveTo ? 'inset 0 0 10px rgba(234, 179, 8, 0.45)' : 'none',
                       }}
+                    />
+                  )}
+
+                  {/* Arrow Drawing Origin Highlight */}
+                  {isArrowOrigin && (
+                    <div
+                      className="absolute inset-0 pointer-events-none z-2"
+                      style={{ backgroundColor: 'rgba(251, 191, 36, 0.45)' }}
                     />
                   )}
 
@@ -510,6 +583,9 @@ export const Chessboard: React.FC<ChessboardProps> = ({
               isFlipped={isFlipped}
             />
           )}
+
+          {/* User-Drawn Right-Click Arrows – single SVG overlay for precise alignment */}
+          <UserArrows arrows={arrows} isFlipped={isFlipped} />
 
           {/* Pawn Promotion Overlay */}
           {activePromotionPrompt && (
