@@ -70,7 +70,7 @@ away.
 
 Generative AI can explain concepts conversationally, but a language
 model alone may misread a position, suggest an illegal move, or invent
-an evaluation or variation. Chess calculations need a dedicated engine
+an evaluation or variation, Chess calculations need a dedicated engine
 and legal moves need a rules authority.
 
 ### Players need improvement over time
