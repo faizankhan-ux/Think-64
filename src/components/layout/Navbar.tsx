@@ -64,7 +64,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </svg>
           </div>
           <span className="text-base sm:text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
-            Grandmaster AI
+            Think-64
           </span>
         </button>
 
