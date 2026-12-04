@@ -58,10 +58,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           onClick={() => onNavigate('landing')}
           className="text-left flex items-center gap-2.5 group cursor-pointer shrink-0"
         >
-          <div className="w-8 h-8 rounded-lg bg-[var(--accent)] flex items-center justify-center text-[var(--accent-contrast)] shadow-md transition-transform group-hover:scale-105">
-            <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
-              <path d="M12 2l2.5 3h3.5v3.5l3 2.5-3 2.5v3.5h-3.5L12 20l-2.5-3H6v-3.5L3 11l3-2.5V5h3.5L12 2z" />
-            </svg>
+          <div className="w-9 h-9 rounded-lg bg-[var(--accent)] flex items-center justify-center text-[var(--accent-contrast)] shadow-md transition-transform group-hover:scale-105 ">
+            <img src="favicon.png"/>
           </div>
           <span className="text-base sm:text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
             Think-64
