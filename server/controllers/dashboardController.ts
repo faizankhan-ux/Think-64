@@ -24,7 +24,7 @@ export class DashboardController {
         return;
       }
 
-      const overview = await DashboardService.getDashboardOverview(userId, platform);
+      const overview = await DashboardService.getDashboardOverview(userId, platform, req.accessToken);
 
       res.status(200).json({
         success: true,
@@ -57,7 +57,7 @@ export class DashboardController {
         return;
       }
 
-      const task = await DashboardService.toggleTrainingTask(userId, taskId, completed);
+      const task = await DashboardService.toggleTrainingTask(userId, taskId, completed, req.accessToken);
 
       if (!task) {
         res.status(404).json({

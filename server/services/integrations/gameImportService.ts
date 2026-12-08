@@ -4,7 +4,7 @@
  */
 
 import { Chess } from 'chess.js';
-import { supabaseAdmin, isServerSupabaseConfigured } from '../../lib/supabase';
+import { supabaseAdmin, getSupabaseClient, isServerSupabaseConfigured, isUuid } from '../../lib/supabase';
 import { RawLichessGame } from './lichessService';
 import { RawChessComGame } from './chessComService';
 
@@ -312,71 +312,70 @@ export class GameImportService {
    */
   public static async getImportedGames(
     userId: string,
-    filters: GameFilterParams = {}
+    filters: GameFilterParams = {},
+    accessToken?: string
   ): Promise<{ games: StoredGame[]; total: number; page: number; limit: number }> {
     const page = Math.max(1, Number(filters.page) || 1);
     const limit = Math.max(1, Math.min(Number(filters.limit) || 20, 100));
     const offset = (page - 1) * limit;
 
-    if (!isServerSupabaseConfigured()) {
+    if (!isServerSupabaseConfigured() || !isUuid(userId)) {
       return this.getImportedGamesFromMemory(userId, filters, page, limit);
     }
 
-    try {
-      let query = supabaseAdmin
-        .from('imported_games')
-        .select('*', { count: 'exact' })
-        .eq('user_id', userId);
+    const db = getSupabaseClient(accessToken);
+    let query = db
+      .from('imported_games')
+      .select('*', { count: 'exact' })
+      .eq('user_id', userId);
 
-      if (filters.platform && filters.platform !== 'all') {
-        query = query.eq('platform', filters.platform);
-      }
-
-      if (filters.timeClass && filters.timeClass !== 'all') {
-        query = query.eq('time_class', filters.timeClass);
-      }
-
-      if (filters.result && filters.result !== 'all') {
-        if (filters.result === 'win') {
-          query = query.or('and(user_color.eq.white,result.eq.1-0),and(user_color.eq.black,result.eq.0-1)');
-        } else if (filters.result === 'loss') {
-          query = query.or('and(user_color.eq.white,result.eq.0-1),and(user_color.eq.black,result.eq.1-0)');
-        } else if (filters.result === 'draw') {
-          query = query.eq('result', '1/2-1/2');
-        }
-      }
-
-      if (filters.search && filters.search.trim()) {
-        const term = filters.search.trim();
-        query = query.or(`white_player.ilike.%${term}%,black_player.ilike.%${term}%,opening_name.ilike.%${term}%`);
-      }
-
-      if (filters.from) {
-        query = query.gte('played_at', filters.from);
-      }
-
-      if (filters.to) {
-        query = query.lte('played_at', filters.to);
-      }
-
-      const sortBy = filters.sortBy || 'played_at';
-      const ascending = filters.sortOrder === 'asc';
-      query = query.order(sortBy, { ascending });
-      query = query.range(offset, offset + limit - 1);
-
-      const { data, count, error } = await query;
-      if (error) throw error;
-
-      return {
-        games: (data || []) as StoredGame[],
-        total: count || 0,
-        page,
-        limit,
-      };
-    } catch (err: any) {
-      console.warn('[GameImportService.getImportedGames] Supabase query failed, falling back to memory:', err.message);
-      return this.getImportedGamesFromMemory(userId, filters, page, limit);
+    if (filters.platform && filters.platform !== 'all') {
+      query = query.eq('platform', filters.platform);
     }
+
+    if (filters.timeClass && filters.timeClass !== 'all') {
+      query = query.eq('time_class', filters.timeClass);
+    }
+
+    if (filters.result && filters.result !== 'all') {
+      if (filters.result === 'win') {
+        query = query.or('and(user_color.eq.white,result.eq.1-0),and(user_color.eq.black,result.eq.0-1)');
+      } else if (filters.result === 'loss') {
+        query = query.or('and(user_color.eq.white,result.eq.0-1),and(user_color.eq.black,result.eq.1-0)');
+      } else if (filters.result === 'draw') {
+        query = query.eq('result', '1/2-1/2');
+      }
+    }
+
+    if (filters.search && filters.search.trim()) {
+      const term = filters.search.trim();
+      query = query.or(`white_player.ilike.%${term}%,black_player.ilike.%${term}%,opening_name.ilike.%${term}%`);
+    }
+
+    if (filters.from) {
+      query = query.gte('played_at', filters.from);
+    }
+
+    if (filters.to) {
+      query = query.lte('played_at', filters.to);
+    }
+
+    const sortBy = filters.sortBy || 'played_at';
+    const ascending = filters.sortOrder === 'asc';
+    query = query.order(sortBy, { ascending });
+    query = query.range(offset, offset + limit - 1);
+
+    const { data, count, error } = await query;
+    if (error) {
+      throw new Error(error.message || 'Failed to load imported games from database.');
+    }
+
+    return {
+      games: (data || []) as StoredGame[],
+      total: count || 0,
+      page,
+      limit,
+    };
   }
 
   /**
@@ -584,28 +583,26 @@ export class GameImportService {
    */
   public static async getConnectedAccount(
     userId: string,
-    platform: SupportedPlatform
+    platform: SupportedPlatform,
+    accessToken?: string
   ): Promise<ConnectedAccountData | null> {
-    if (!isServerSupabaseConfigured()) {
+    if (!isServerSupabaseConfigured() || !isUuid(userId)) {
       return memoryAccounts.get(`${userId}_${platform}`) || null;
     }
 
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('connected_accounts')
-        .select('*')
-        .eq('user_id', userId)
-        .eq('platform', platform)
-        .single();
+    const db = getSupabaseClient(accessToken);
+    const { data, error } = await db
+      .from('connected_accounts')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('platform', platform)
+      .maybeSingle();
 
-      if (error && error.code !== 'PGRST116') {
-        throw error;
-      }
-
-      return (data as ConnectedAccountData) || null;
-    } catch {
-      return memoryAccounts.get(`${userId}_${platform}`) || null;
+    if (error) {
+      throw new Error(error.message || `Failed to query connected ${platform} account.`);
     }
+
+    return (data as ConnectedAccountData) || null;
   }
 
   /**

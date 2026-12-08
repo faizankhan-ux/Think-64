@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { supabaseAdmin, isServerSupabaseConfigured } from '../lib/supabase';
+import { supabaseAdmin, getSupabaseClient, isServerSupabaseConfigured, isUuid } from '../lib/supabase';
 import { GameImportService, StoredGame, SupportedPlatform } from './integrations/gameImportService';
 import { ChessComService } from './integrations/chessComService';
 
@@ -199,6 +199,7 @@ export class DashboardService {
           'User-Agent': 'Grandmaster-AI-Chess-App/1.0 (Web Chess Analysis; support@grandmaster.ai)',
           Accept: 'application/json',
         },
+        signal: AbortSignal.timeout(5000),
       });
 
       if (!res.ok) return {};
@@ -222,14 +223,15 @@ export class DashboardService {
    */
   public static async getDashboardOverview(
     userId: string,
-    platformFilter: string = 'all'
+    platformFilter: string = 'all',
+    accessToken?: string
   ): Promise<DashboardOverview> {
     // 1. Fetch connected accounts
     const accounts: AccountOverview[] = [];
     const platforms: SupportedPlatform[] = ['lichess', 'chesscom'];
 
     for (const platform of platforms) {
-      const account = await GameImportService.getConnectedAccount(userId, platform);
+      const account = await GameImportService.getConnectedAccount(userId, platform, accessToken);
       if (account) {
         let ratings: PlatformRatings = account.ratings || {};
 
@@ -250,11 +252,15 @@ export class DashboardService {
     }
 
     // 2. Fetch imported games with platform filter
-    const gamesResult = await GameImportService.getImportedGames(userId, {
-      platform: platformFilter !== 'all' ? platformFilter : undefined,
-      limit: 1000,
-      page: 1,
-    });
+    const gamesResult = await GameImportService.getImportedGames(
+      userId,
+      {
+        platform: platformFilter !== 'all' ? platformFilter : undefined,
+        limit: 1000,
+        page: 1,
+      },
+      accessToken
+    );
     const allGames = gamesResult.games;
 
     // 3. Calculate win/loss/draw stats
@@ -276,7 +282,7 @@ export class DashboardService {
     const winRate = totalDecided > 0 ? Math.round((wins / totalDecided) * 1000) / 10 : null;
 
     // 4. Fetch analyses
-    const analyses = await this.getAnalysesForUser(userId, platformFilter);
+    const analyses = await this.getAnalysesForUser(userId, platformFilter, accessToken);
 
     // 5. Calculate average accuracy
     let totalAccuracy = 0;
@@ -325,10 +331,10 @@ export class DashboardService {
     const recentAnalyzed = await this.getRecentAnalyzedGames(userId, analyses, allGames);
 
     // 8. Get or generate coaching insight
-    const coachInsight = await this.getCoachingInsight(userId, analyses, allGames);
+    const coachInsight = await this.getCoachingInsight(userId, analyses, allGames, accessToken);
 
     // 9. Get training tasks
-    const trainingTasks = await this.getTrainingTasks(userId, analyses, allGames);
+    const trainingTasks = await this.getTrainingTasks(userId, analyses, allGames, accessToken);
 
     return {
       accounts,
@@ -350,9 +356,10 @@ export class DashboardService {
    */
   private static async getAnalysesForUser(
     userId: string,
-    platformFilter: string = 'all'
+    platformFilter: string = 'all',
+    accessToken?: string
   ): Promise<GameAnalysisRecord[]> {
-    if (!isServerSupabaseConfigured()) {
+    if (!isServerSupabaseConfigured() || !isUuid(userId)) {
       let results = Array.from(memoryAnalyses.values()).filter((a) => a.user_id === userId);
       if (platformFilter !== 'all') {
         results = results.filter((a) => a.platform === platformFilter);
@@ -360,25 +367,20 @@ export class DashboardService {
       return results;
     }
 
-    try {
-      let query = supabaseAdmin
-        .from('game_analyses')
-        .select('*')
-        .eq('user_id', userId)
-        .order('analyzed_at', { ascending: false });
+    const db = getSupabaseClient(accessToken);
+    let query = db
+      .from('game_analyses')
+      .select('*')
+      .eq('user_id', userId)
+      .order('analyzed_at', { ascending: false });
 
-      if (platformFilter !== 'all') {
-        query = query.eq('platform', platformFilter);
-      }
-
-      const { data, error } = await query;
-      if (error) throw error;
-      return (data || []) as GameAnalysisRecord[];
-    } catch {
-      return Array.from(memoryAnalyses.values()).filter(
-        (a) => a.user_id === userId && (platformFilter === 'all' || a.platform === platformFilter)
-      );
+    if (platformFilter !== 'all') {
+      query = query.eq('platform', platformFilter);
     }
+
+    const { data, error } = await query;
+    if (error) throw new Error(error.message || 'Failed to query game analyses.');
+    return (data || []) as GameAnalysisRecord[];
   }
 
   /**
@@ -442,14 +444,15 @@ export class DashboardService {
   private static async getCoachingInsight(
     userId: string,
     analyses: GameAnalysisRecord[],
-    allGames: StoredGame[]
+    allGames: StoredGame[],
+    accessToken?: string
   ): Promise<CoachingInsightRecord | null> {
     if (analyses.length < 1) {
       return null;
     }
 
     // Check cached insight
-    const cached = await this.getCachedInsight(userId);
+    const cached = await this.getCachedInsight(userId, accessToken);
     if (cached && analyses.length <= cached.analyzed_games_count) {
       return cached;
     }
@@ -546,25 +549,29 @@ export class DashboardService {
     };
 
     // Cache the insight
-    await this.cacheInsight(insight);
+    await this.cacheInsight(insight, accessToken);
 
     return insight;
   }
 
-  private static async getCachedInsight(userId: string): Promise<CoachingInsightRecord | null> {
+  private static async getCachedInsight(
+    userId: string,
+    accessToken?: string
+  ): Promise<CoachingInsightRecord | null> {
     const memKey = `insight_${userId}`;
     if (memoryCoachingInsights.has(memKey)) {
       return memoryCoachingInsights.get(memKey)!;
     }
 
-    if (!isServerSupabaseConfigured()) return null;
+    if (!isServerSupabaseConfigured() || !isUuid(userId)) return null;
 
     try {
-      const { data } = await supabaseAdmin
+      const db = getSupabaseClient(accessToken);
+      const { data } = await db
         .from('coaching_insights')
         .select('*')
         .eq('user_id', userId)
-        .single();
+        .maybeSingle();
 
       return data as CoachingInsightRecord | null;
     } catch {
@@ -572,12 +579,16 @@ export class DashboardService {
     }
   }
 
-  private static async cacheInsight(insight: CoachingInsightRecord): Promise<void> {
+  private static async cacheInsight(
+    insight: CoachingInsightRecord,
+    accessToken?: string
+  ): Promise<void> {
     memoryCoachingInsights.set(`insight_${insight.user_id}`, insight);
 
-    if (isServerSupabaseConfigured()) {
+    if (isServerSupabaseConfigured() && isUuid(insight.user_id)) {
       try {
-        await supabaseAdmin
+        const db = getSupabaseClient(accessToken);
+        await db
           .from('coaching_insights')
           .upsert(
             {
@@ -605,12 +616,13 @@ export class DashboardService {
   private static async getTrainingTasks(
     userId: string,
     analyses: GameAnalysisRecord[],
-    allGames: StoredGame[]
+    allGames: StoredGame[],
+    accessToken?: string
   ): Promise<TrainingTaskRecord[]> {
     const today = new Date().toISOString().split('T')[0];
 
     // Check for existing tasks for today
-    const existing = await this.getTasksForDate(userId, today);
+    const existing = await this.getTasksForDate(userId, today, accessToken);
     if (existing.length > 0) {
       return existing;
     }
@@ -733,23 +745,26 @@ export class DashboardService {
 
     // Save tasks
     for (const task of tasks) {
-      await this.saveTrainingTask(task);
+      await this.saveTrainingTask(task, accessToken);
     }
 
     return tasks;
   }
 
-  private static async getTasksForDate(userId: string, date: string): Promise<TrainingTaskRecord[]> {
+  private static async getTasksForDate(
+    userId: string,
+    date: string,
+    accessToken?: string
+  ): Promise<TrainingTaskRecord[]> {
     // Memory fallback
     const memTasks = Array.from(memoryTrainingTasks.values()).filter(
       (t) => t.user_id === userId && t.target_date === date
     );
-    if (memTasks.length > 0) return memTasks;
-
-    if (!isServerSupabaseConfigured()) return [];
+    if (!isServerSupabaseConfigured() || !isUuid(userId)) return memTasks;
 
     try {
-      const { data, error } = await supabaseAdmin
+      const db = getSupabaseClient(accessToken);
+      const { data, error } = await db
         .from('daily_training_tasks')
         .select('*')
         .eq('user_id', userId)
@@ -763,25 +778,36 @@ export class DashboardService {
     }
   }
 
-  private static async saveTrainingTask(task: TrainingTaskRecord): Promise<void> {
+  private static async saveTrainingTask(
+    task: TrainingTaskRecord,
+    accessToken?: string
+  ): Promise<void> {
     memoryTrainingTasks.set(task.id, task);
 
-    if (isServerSupabaseConfigured()) {
+    if (isServerSupabaseConfigured() && isUuid(task.user_id)) {
       try {
-        await supabaseAdmin.from('daily_training_tasks').upsert(
-          {
-            user_id: task.user_id,
-            task_key: task.task_key,
-            title: task.title,
-            category: task.category,
-            description: task.description,
-            estimated_time: task.estimated_time,
-            completed: task.completed,
-            target_date: task.target_date,
-            evidence_game_id: task.evidence_game_id,
-          },
-          { onConflict: 'user_id,task_key,target_date' }
-        );
+        const db = getSupabaseClient(accessToken);
+        const { data } = await db
+          .from('daily_training_tasks')
+          .upsert(
+            {
+              user_id: task.user_id,
+              task_key: task.task_key,
+              title: task.title,
+              category: task.category,
+              description: task.description,
+              estimated_time: task.estimated_time,
+              completed: task.completed,
+              target_date: task.target_date,
+              evidence_game_id: task.evidence_game_id,
+            },
+            { onConflict: 'user_id,task_key,target_date' }
+          )
+          .select('id')
+          .maybeSingle();
+        if (data?.id) {
+          task.id = data.id;
+        }
       } catch (err) {
         console.warn('[DashboardService.saveTrainingTask] DB write failed:', err);
       }
@@ -794,21 +820,23 @@ export class DashboardService {
   public static async toggleTrainingTask(
     userId: string,
     taskId: string,
-    completed: boolean
+    completed: boolean,
+    accessToken?: string
   ): Promise<TrainingTaskRecord | null> {
-    // Memory update
-    for (const [, task] of memoryTrainingTasks) {
-      if ((task.id === taskId || task.task_key === taskId) && task.user_id === userId) {
-        task.completed = completed;
-        task.completed_at = completed ? new Date().toISOString() : null;
-        return task;
+    if (!isServerSupabaseConfigured() || !isUuid(userId)) {
+      for (const [, task] of memoryTrainingTasks) {
+        if ((task.id === taskId || task.task_key === taskId) && task.user_id === userId) {
+          task.completed = completed;
+          task.completed_at = completed ? new Date().toISOString() : null;
+          return task;
+        }
       }
+      return null;
     }
 
-    if (!isServerSupabaseConfigured()) return null;
-
     try {
-      const { data, error } = await supabaseAdmin
+      const db = getSupabaseClient(accessToken);
+      const { data, error } = await db
         .from('daily_training_tasks')
         .update({
           completed,

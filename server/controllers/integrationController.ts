@@ -35,7 +35,7 @@ const oauthStates = new Map<string, OAuthStateData>();
 const userSyncProgress = new Map<string, SyncProgressData>();
 
 // Periodic cleanup of stale OAuth states older than 15 minutes
-setInterval(() => {
+const oauthCleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [key, val] of oauthStates.entries()) {
     if (now - val.createdAt > 15 * 60 * 1000) {
@@ -43,6 +43,7 @@ setInterval(() => {
     }
   }
 }, 5 * 60 * 1000);
+oauthCleanupTimer.unref?.();
 
 export class IntegrationController {
   private static getRedirectUri(req: Request): string {
@@ -61,7 +62,7 @@ export class IntegrationController {
       const results = [];
 
       for (const platform of platforms) {
-        const account = await GameImportService.getConnectedAccount(userId, platform);
+        const account = await GameImportService.getConnectedAccount(userId, platform, req.accessToken);
         if (account) {
           results.push({
             id: account.id,
@@ -284,7 +285,7 @@ export class IntegrationController {
   public static async disconnectLichess(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const account = await GameImportService.getConnectedAccount(userId, 'lichess');
+      const account = await GameImportService.getConnectedAccount(userId, 'lichess', req.accessToken);
 
       if (account?.access_token) {
         await LichessService.revokeToken(account.access_token);
@@ -308,7 +309,7 @@ export class IntegrationController {
   public static async getLichessStatus(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const account = await GameImportService.getConnectedAccount(userId, 'lichess');
+      const account = await GameImportService.getConnectedAccount(userId, 'lichess', req.accessToken);
 
       if (!account) {
         res.status(200).json({
@@ -347,7 +348,7 @@ export class IntegrationController {
   public static async syncLichess(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const account = await GameImportService.getConnectedAccount(userId, 'lichess');
+      const account = await GameImportService.getConnectedAccount(userId, 'lichess', req.accessToken);
 
       if (!account) {
         res.status(400).json({
@@ -557,7 +558,7 @@ export class IntegrationController {
   public static async getChessComStatus(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const account = await GameImportService.getConnectedAccount(userId, 'chesscom');
+      const account = await GameImportService.getConnectedAccount(userId, 'chesscom', req.accessToken);
 
       if (!account) {
         res.status(200).json({
@@ -584,7 +585,7 @@ export class IntegrationController {
   public static async syncChessCom(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const account = await GameImportService.getConnectedAccount(userId, 'chesscom');
+      const account = await GameImportService.getConnectedAccount(userId, 'chesscom', req.accessToken);
 
       if (!account) {
         res.status(400).json({
@@ -740,18 +741,22 @@ export class IntegrationController {
         limit,
       } = req.query;
 
-      const resultData = await GameImportService.getImportedGames(userId, {
-        platform: platform as string,
-        timeClass: timeClass as string,
-        result: result as string,
-        search: search as string,
-        from: from as string,
-        to: to as string,
-        sortBy: sortBy as any,
-        sortOrder: sortOrder as any,
-        page: page ? parseInt(String(page), 10) : 1,
-        limit: limit ? parseInt(String(limit), 10) : 20,
-      });
+      const resultData = await GameImportService.getImportedGames(
+        userId,
+        {
+          platform: platform as string,
+          timeClass: timeClass as string,
+          result: result as string,
+          search: search as string,
+          from: from as string,
+          to: to as string,
+          sortBy: sortBy as any,
+          sortOrder: sortOrder as any,
+          page: page ? parseInt(String(page), 10) : 1,
+          limit: limit ? parseInt(String(limit), 10) : 20,
+        },
+        req.accessToken
+      );
 
       res.status(200).json({
         success: true,

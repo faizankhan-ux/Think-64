@@ -121,7 +121,8 @@ class StockfishService {
   private buffer = '';
 
   constructor() {
-    this.initPromise = this.initEngine();
+    // Initialize lazily in ensureReady() so importing routes in serverless
+    // environments does not spawn Stockfish unless an engine call is made.
   }
 
   private async initEngine(): Promise<void> {
