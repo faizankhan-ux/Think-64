@@ -35,7 +35,7 @@ const oauthStates = new Map<string, OAuthStateData>();
 const userSyncProgress = new Map<string, SyncProgressData>();
 
 // Periodic cleanup of stale OAuth states older than 15 minutes
-const oauthCleanupTimer = setInterval(() => {
+setInterval(() => {
   const now = Date.now();
   for (const [key, val] of oauthStates.entries()) {
     if (now - val.createdAt > 15 * 60 * 1000) {
@@ -43,7 +43,6 @@ const oauthCleanupTimer = setInterval(() => {
     }
   }
 }, 5 * 60 * 1000);
-oauthCleanupTimer.unref?.();
 
 export class IntegrationController {
   private static getRedirectUri(req: Request): string {
@@ -62,7 +61,7 @@ export class IntegrationController {
       const results = [];
 
       for (const platform of platforms) {
-        const account = await GameImportService.getConnectedAccount(userId, platform, req.accessToken);
+        const account = await GameImportService.getConnectedAccount(userId, platform);
         if (account) {
           results.push({
             id: account.id,
@@ -96,8 +95,8 @@ export class IntegrationController {
   public static async syncAll(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const lichessAccount = await GameImportService.getConnectedAccount(userId, 'lichess', req.accessToken);
-      const chessComAccount = await GameImportService.getConnectedAccount(userId, 'chesscom', req.accessToken);
+      const lichessAccount = await GameImportService.getConnectedAccount(userId, 'lichess');
+      const chessComAccount = await GameImportService.getConnectedAccount(userId, 'chesscom');
 
       if (!lichessAccount && !chessComAccount) {
         res.status(400).json({
@@ -124,8 +123,7 @@ export class IntegrationController {
             userId,
             lichessAccount.external_username,
             lichessAccount.access_token || undefined,
-            200,
-            req.accessToken
+            200
           ).catch((err) => console.error('[Background Lichess Sync Error]:', err));
           started.push('lichess');
         }
@@ -142,7 +140,7 @@ export class IntegrationController {
             duplicates: 0,
             startedAt: new Date().toISOString(),
           });
-          IntegrationController.runChessComSync(userId, chessComAccount.external_username, req.accessToken).catch(
+          IntegrationController.runChessComSync(userId, chessComAccount.external_username).catch(
             (err) => console.error('[Background Chess.com Sync Error]:', err)
           );
           started.push('chesscom');
@@ -286,13 +284,13 @@ export class IntegrationController {
   public static async disconnectLichess(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const account = await GameImportService.getConnectedAccount(userId, 'lichess', req.accessToken);
+      const account = await GameImportService.getConnectedAccount(userId, 'lichess');
 
       if (account?.access_token) {
         await LichessService.revokeToken(account.access_token);
       }
 
-      await GameImportService.disconnectAccount(userId, 'lichess', req.accessToken);
+      await GameImportService.disconnectAccount(userId, 'lichess');
 
       res.status(200).json({
         success: true,
@@ -310,7 +308,7 @@ export class IntegrationController {
   public static async getLichessStatus(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const account = await GameImportService.getConnectedAccount(userId, 'lichess', req.accessToken);
+      const account = await GameImportService.getConnectedAccount(userId, 'lichess');
 
       if (!account) {
         res.status(200).json({
@@ -349,7 +347,7 @@ export class IntegrationController {
   public static async syncLichess(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const account = await GameImportService.getConnectedAccount(userId, 'lichess', req.accessToken);
+      const account = await GameImportService.getConnectedAccount(userId, 'lichess');
 
       if (!account) {
         res.status(400).json({
@@ -384,8 +382,7 @@ export class IntegrationController {
         userId,
         account.external_username,
         account.access_token || undefined,
-        200,
-        req.accessToken
+        200
       ).catch((err) => {
         console.error('[Background Lichess Sync Error]:', err);
       });
@@ -405,11 +402,10 @@ export class IntegrationController {
     userId: string,
     username: string,
     accessToken?: string,
-    maxGames: number = 200,
-    supabaseAccessToken?: string
+    maxGames: number = 200
   ): Promise<void> {
     const progressKey = `${userId}_lichess`;
-    await GameImportService.updateSyncStatus(userId, 'lichess', 'syncing', null, 0, supabaseAccessToken);
+    await GameImportService.updateSyncStatus(userId, 'lichess', 'syncing');
 
     try {
       const batch: NormalizedGame[] = [];
@@ -424,7 +420,7 @@ export class IntegrationController {
 
         // Batch save every 25 games
         if (batch.length >= 25) {
-          const { inserted, duplicates } = await GameImportService.saveGamesBatch([...batch], supabaseAccessToken);
+          const { inserted, duplicates } = await GameImportService.saveGamesBatch([...batch]);
           totalInserted += inserted;
           totalDuplicates += duplicates;
           batch.length = 0;
@@ -441,12 +437,12 @@ export class IntegrationController {
 
       // Save remaining batch
       if (batch.length > 0) {
-        const { inserted, duplicates } = await GameImportService.saveGamesBatch(batch, supabaseAccessToken);
+        const { inserted, duplicates } = await GameImportService.saveGamesBatch(batch);
         totalInserted += inserted;
         totalDuplicates += duplicates;
       }
 
-      await GameImportService.updateSyncStatus(userId, 'lichess', 'completed', null, totalInserted, supabaseAccessToken);
+      await GameImportService.updateSyncStatus(userId, 'lichess', 'completed', null, totalInserted);
 
       userSyncProgress.set(progressKey, {
         platform: 'lichess',
@@ -460,7 +456,7 @@ export class IntegrationController {
       console.log(`[Lichess Sync Finished] User ${userId}: ${totalInserted} new, ${totalDuplicates} duplicates out of ${totalCount}`);
     } catch (err: any) {
       console.error('[Lichess Sync Failed]:', err);
-      await GameImportService.updateSyncStatus(userId, 'lichess', 'error', err.message, 0, supabaseAccessToken);
+      await GameImportService.updateSyncStatus(userId, 'lichess', 'error', err.message);
       userSyncProgress.set(progressKey, {
         platform: 'lichess',
         status: 'error',
@@ -516,12 +512,12 @@ export class IntegrationController {
         external_user_id: profile.id,
         avatar_url: profile.avatarUrl || null,
         ratings: liveRatings,
-      }, req.accessToken);
+      });
 
       console.log(`[Chess.com] Connected account "${profile.username}" for user ${userId}`);
 
       // Trigger initial async sync in the background
-      IntegrationController.runChessComSync(userId, profile.username, req.accessToken).catch((err) => {
+      IntegrationController.runChessComSync(userId, profile.username).catch((err) => {
         console.warn('[Chess.com Initial Sync Error]:', err);
       });
 
@@ -543,7 +539,7 @@ export class IntegrationController {
   public static async disconnectChessCom(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      await GameImportService.disconnectAccount(userId, 'chesscom', req.accessToken);
+      await GameImportService.disconnectAccount(userId, 'chesscom');
 
       res.status(200).json({
         success: true,
@@ -561,7 +557,7 @@ export class IntegrationController {
   public static async getChessComStatus(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const account = await GameImportService.getConnectedAccount(userId, 'chesscom', req.accessToken);
+      const account = await GameImportService.getConnectedAccount(userId, 'chesscom');
 
       if (!account) {
         res.status(200).json({
@@ -588,7 +584,7 @@ export class IntegrationController {
   public static async syncChessCom(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const account = await GameImportService.getConnectedAccount(userId, 'chesscom', req.accessToken);
+      const account = await GameImportService.getConnectedAccount(userId, 'chesscom');
 
       if (!account) {
         res.status(400).json({
@@ -619,7 +615,7 @@ export class IntegrationController {
       });
 
       // Start async background import
-      IntegrationController.runChessComSync(userId, account.external_username, req.accessToken).catch((err) => {
+      IntegrationController.runChessComSync(userId, account.external_username).catch((err) => {
         console.error('[Background Chess.com Sync Error]:', err);
       });
 
@@ -636,11 +632,10 @@ export class IntegrationController {
 
   private static async runChessComSync(
     userId: string,
-    username: string,
-    supabaseAccessToken?: string
+    username: string
   ): Promise<void> {
     const progressKey = `${userId}_chesscom`;
-    await GameImportService.updateSyncStatus(userId, 'chesscom', 'syncing', null, 0, supabaseAccessToken);
+    await GameImportService.updateSyncStatus(userId, 'chesscom', 'syncing');
 
     try {
       const batch: NormalizedGame[] = [];
@@ -654,7 +649,7 @@ export class IntegrationController {
         batch.push(normalized);
 
         if (batch.length >= 25) {
-          const { inserted, duplicates } = await GameImportService.saveGamesBatch([...batch], supabaseAccessToken);
+          const { inserted, duplicates } = await GameImportService.saveGamesBatch([...batch]);
           totalInserted += inserted;
           totalDuplicates += duplicates;
           batch.length = 0;
@@ -670,12 +665,12 @@ export class IntegrationController {
       }
 
       if (batch.length > 0) {
-        const { inserted, duplicates } = await GameImportService.saveGamesBatch(batch, supabaseAccessToken);
+        const { inserted, duplicates } = await GameImportService.saveGamesBatch(batch);
         totalInserted += inserted;
         totalDuplicates += duplicates;
       }
 
-      await GameImportService.updateSyncStatus(userId, 'chesscom', 'completed', null, totalInserted, supabaseAccessToken);
+      await GameImportService.updateSyncStatus(userId, 'chesscom', 'completed', null, totalInserted);
 
       userSyncProgress.set(progressKey, {
         platform: 'chesscom',
@@ -689,7 +684,7 @@ export class IntegrationController {
       console.log(`[Chess.com Sync Finished] User ${userId}: ${totalInserted} new, ${totalDuplicates} duplicates out of ${totalFound}`);
     } catch (err: any) {
       console.error('[Chess.com Sync Failed]:', err);
-      await GameImportService.updateSyncStatus(userId, 'chesscom', 'error', err.message, 0, supabaseAccessToken);
+      await GameImportService.updateSyncStatus(userId, 'chesscom', 'error', err.message);
       userSyncProgress.set(progressKey, {
         platform: 'chesscom',
         status: 'error',
@@ -745,22 +740,18 @@ export class IntegrationController {
         limit,
       } = req.query;
 
-      const resultData = await GameImportService.getImportedGames(
-        userId,
-        {
-          platform: platform as string,
-          timeClass: timeClass as string,
-          result: result as string,
-          search: search as string,
-          from: from as string,
-          to: to as string,
-          sortBy: sortBy as any,
-          sortOrder: sortOrder as any,
-          page: page ? parseInt(String(page), 10) : 1,
-          limit: limit ? parseInt(String(limit), 10) : 20,
-        },
-        req.accessToken
-      );
+      const resultData = await GameImportService.getImportedGames(userId, {
+        platform: platform as string,
+        timeClass: timeClass as string,
+        result: result as string,
+        search: search as string,
+        from: from as string,
+        to: to as string,
+        sortBy: sortBy as any,
+        sortOrder: sortOrder as any,
+        page: page ? parseInt(String(page), 10) : 1,
+        limit: limit ? parseInt(String(limit), 10) : 20,
+      });
 
       res.status(200).json({
         success: true,
@@ -781,7 +772,7 @@ export class IntegrationController {
       const userId = req.userId!;
       const gameId = req.params.id;
 
-      const game = await GameImportService.getGameById(userId, gameId, req.accessToken);
+      const game = await GameImportService.getGameById(userId, gameId);
       if (!game) {
         res.status(404).json({
           success: false,
@@ -809,7 +800,7 @@ export class IntegrationController {
       const userId = req.userId!;
       const gameId = req.params.id;
 
-      const deleted = await GameImportService.deleteGame(userId, gameId, req.accessToken);
+      const deleted = await GameImportService.deleteGame(userId, gameId);
       if (!deleted) {
         res.status(404).json({
           success: false,
@@ -837,7 +828,7 @@ export class IntegrationController {
       const userId = req.userId!;
       const gameId = req.params.id;
 
-      const cached = await DashboardService.getGameAnalysis(userId, gameId, req.accessToken);
+      const cached = await DashboardService.getGameAnalysis(userId, gameId);
       if (!cached || !cached.summary) {
         res.status(404).json({
           success: false,
@@ -879,7 +870,7 @@ export class IntegrationController {
       const gameId = req.params.id;
       const { depth = 12, force = false } = req.body;
 
-      const game = await GameImportService.getGameById(userId, gameId, req.accessToken);
+      const game = await GameImportService.getGameById(userId, gameId);
       if (!game) {
         res.status(404).json({
           success: false,
@@ -890,7 +881,7 @@ export class IntegrationController {
 
       // Check for existing cached analysis if not forced
       if (!force) {
-        const cached = await DashboardService.getGameAnalysis(userId, gameId, req.accessToken);
+        const cached = await DashboardService.getGameAnalysis(userId, gameId);
         if (cached && cached.summary?.moves && cached.summary.moves.length > 0) {
           res.status(200).json({
             success: true,
@@ -954,7 +945,7 @@ export class IntegrationController {
           moves: analysis.moves,
           totalMoves: analysis.totalMoves,
         },
-      }, req.accessToken);
+      });
 
       res.status(200).json({
         success: true,
@@ -1022,13 +1013,13 @@ export class IntegrationController {
         final_fen: null,
       };
 
-      const saveRes = await GameImportService.saveGamesBatch([normalizedGame], req.accessToken);
+      const saveRes = await GameImportService.saveGamesBatch([normalizedGame]);
 
       // Fetch the saved game record
       const savedGames = await GameImportService.getImportedGames(userId, {
         limit: 1,
         search: externalGameId,
-      }, req.accessToken);
+      });
 
       const gameRecord = savedGames.games[0] || normalizedGame;
 

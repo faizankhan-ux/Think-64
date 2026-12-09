@@ -5,7 +5,6 @@
 
 import { CoachMessage, SendCoachMessageParams, CoachChatResponse } from '../types/coach';
 import { getAuthHeaders } from '../lib/authHelper';
-import { extractErrorMessage } from '../lib/errorUtils';
 
 const API_BASE = '/api/coach';
 
@@ -46,7 +45,7 @@ export const coachService = {
 
     if (!res.ok) {
       const errorJson = await res.json().catch(() => ({}));
-      throw new Error(extractErrorMessage(errorJson, `Server responded with ${res.status}`));
+      throw new Error(errorJson.error || `Server responded with ${res.status}`);
     }
 
     return await res.json();

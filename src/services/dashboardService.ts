@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { getAuthHeaders } from '../lib/authHelper';
-import { extractErrorMessage } from '../lib/errorUtils';
 
 export type PlatformFilter = 'all' | 'lichess' | 'chesscom';
 
@@ -89,7 +89,7 @@ export class DashboardApiService {
   }
 
   /**
-   * Safe JSON parser that validates Content-Type and extracts meaningful error messages.
+   * Safe JSON parser that validates Content-Type.
    */
   private static async parseResponse<T>(res: Response, fallbackError: string): Promise<T> {
     const contentType = res.headers.get('content-type') || '';
@@ -101,19 +101,13 @@ export class DashboardApiService {
         `[DashboardApiService] Expected JSON but received ${contentType || 'untyped'} (HTTP ${res.status}): ${preview}`
       );
       throw new Error(
-        `API returned an unexpected response (HTTP ${res.status}). Please try again.`
+        `Backend returned non-JSON response (HTTP ${res.status}). Ensure backend is running.`
       );
     }
 
-    let data: any;
-    try {
-      data = await res.json();
-    } catch {
-      throw new Error(`Invalid JSON response from server (HTTP ${res.status}).`);
-    }
-
+    const data = await res.json();
     if (!res.ok) {
-      throw new Error(extractErrorMessage(data, `${fallbackError} (HTTP ${res.status})`));
+      throw new Error(data.error || fallbackError);
     }
     return data as T;
   }

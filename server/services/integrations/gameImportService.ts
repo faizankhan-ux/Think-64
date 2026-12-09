@@ -4,7 +4,7 @@
  */
 
 import { Chess } from 'chess.js';
-import { supabaseAdmin, getSupabaseClient, isServerSupabaseConfigured, isUuid } from '../../lib/supabase';
+import { supabaseAdmin, isServerSupabaseConfigured } from '../../lib/supabase';
 import { RawLichessGame } from './lichessService';
 import { RawChessComGame } from './chessComService';
 
@@ -240,12 +240,11 @@ export class GameImportService {
    * Persists a batch of normalized games to the database, ensuring deduplication.
    */
   public static async saveGamesBatch(
-    games: NormalizedGame[],
-    accessToken?: string
+    games: NormalizedGame[]
   ): Promise<{ inserted: number; duplicates: number }> {
     if (games.length === 0) return { inserted: 0, duplicates: 0 };
 
-    if (!isServerSupabaseConfigured() || !isUuid(games[0]?.user_id)) {
+    if (!isServerSupabaseConfigured()) {
       // Memory persistence fallback
       let inserted = 0;
       let duplicates = 0;
@@ -269,9 +268,8 @@ export class GameImportService {
     }
 
     try {
-      const db = getSupabaseClient(accessToken);
       // Upsert into Supabase with ON CONFLICT (user_id, platform, external_game_id) DO NOTHING
-      const { data, error } = await db
+      const { data, error } = await supabaseAdmin
         .from('imported_games')
         .upsert(games, {
           onConflict: 'user_id,platform,external_game_id',
@@ -314,70 +312,71 @@ export class GameImportService {
    */
   public static async getImportedGames(
     userId: string,
-    filters: GameFilterParams = {},
-    accessToken?: string
+    filters: GameFilterParams = {}
   ): Promise<{ games: StoredGame[]; total: number; page: number; limit: number }> {
     const page = Math.max(1, Number(filters.page) || 1);
     const limit = Math.max(1, Math.min(Number(filters.limit) || 20, 100));
     const offset = (page - 1) * limit;
 
-    if (!isServerSupabaseConfigured() || !isUuid(userId)) {
+    if (!isServerSupabaseConfigured()) {
       return this.getImportedGamesFromMemory(userId, filters, page, limit);
     }
 
-    const db = getSupabaseClient(accessToken);
-    let query = db
-      .from('imported_games')
-      .select('*', { count: 'exact' })
-      .eq('user_id', userId);
+    try {
+      let query = supabaseAdmin
+        .from('imported_games')
+        .select('*', { count: 'exact' })
+        .eq('user_id', userId);
 
-    if (filters.platform && filters.platform !== 'all') {
-      query = query.eq('platform', filters.platform);
-    }
-
-    if (filters.timeClass && filters.timeClass !== 'all') {
-      query = query.eq('time_class', filters.timeClass);
-    }
-
-    if (filters.result && filters.result !== 'all') {
-      if (filters.result === 'win') {
-        query = query.or('and(user_color.eq.white,result.eq.1-0),and(user_color.eq.black,result.eq.0-1)');
-      } else if (filters.result === 'loss') {
-        query = query.or('and(user_color.eq.white,result.eq.0-1),and(user_color.eq.black,result.eq.1-0)');
-      } else if (filters.result === 'draw') {
-        query = query.eq('result', '1/2-1/2');
+      if (filters.platform && filters.platform !== 'all') {
+        query = query.eq('platform', filters.platform);
       }
+
+      if (filters.timeClass && filters.timeClass !== 'all') {
+        query = query.eq('time_class', filters.timeClass);
+      }
+
+      if (filters.result && filters.result !== 'all') {
+        if (filters.result === 'win') {
+          query = query.or('and(user_color.eq.white,result.eq.1-0),and(user_color.eq.black,result.eq.0-1)');
+        } else if (filters.result === 'loss') {
+          query = query.or('and(user_color.eq.white,result.eq.0-1),and(user_color.eq.black,result.eq.1-0)');
+        } else if (filters.result === 'draw') {
+          query = query.eq('result', '1/2-1/2');
+        }
+      }
+
+      if (filters.search && filters.search.trim()) {
+        const term = filters.search.trim();
+        query = query.or(`white_player.ilike.%${term}%,black_player.ilike.%${term}%,opening_name.ilike.%${term}%`);
+      }
+
+      if (filters.from) {
+        query = query.gte('played_at', filters.from);
+      }
+
+      if (filters.to) {
+        query = query.lte('played_at', filters.to);
+      }
+
+      const sortBy = filters.sortBy || 'played_at';
+      const ascending = filters.sortOrder === 'asc';
+      query = query.order(sortBy, { ascending });
+      query = query.range(offset, offset + limit - 1);
+
+      const { data, count, error } = await query;
+      if (error) throw error;
+
+      return {
+        games: (data || []) as StoredGame[],
+        total: count || 0,
+        page,
+        limit,
+      };
+    } catch (err: any) {
+      console.warn('[GameImportService.getImportedGames] Supabase query failed, falling back to memory:', err.message);
+      return this.getImportedGamesFromMemory(userId, filters, page, limit);
     }
-
-    if (filters.search && filters.search.trim()) {
-      const term = filters.search.trim();
-      query = query.or(`white_player.ilike.%${term}%,black_player.ilike.%${term}%,opening_name.ilike.%${term}%`);
-    }
-
-    if (filters.from) {
-      query = query.gte('played_at', filters.from);
-    }
-
-    if (filters.to) {
-      query = query.lte('played_at', filters.to);
-    }
-
-    const sortBy = filters.sortBy || 'played_at';
-    const ascending = filters.sortOrder === 'asc';
-    query = query.order(sortBy, { ascending });
-    query = query.range(offset, offset + limit - 1);
-
-    const { data, count, error } = await query;
-    if (error) {
-      throw new Error(error.message || 'Failed to load imported games from database.');
-    }
-
-    return {
-      games: (data || []) as StoredGame[],
-      total: count || 0,
-      page,
-      limit,
-    };
   }
 
   /**
@@ -443,8 +442,8 @@ export class GameImportService {
   /**
    * Retrieves single imported game by ID, ensuring user ownership.
    */
-  public static async getGameById(userId: string, gameId: string, accessToken?: string): Promise<StoredGame | null> {
-    if (!isServerSupabaseConfigured() || !isUuid(userId)) {
+  public static async getGameById(userId: string, gameId: string): Promise<StoredGame | null> {
+    if (!isServerSupabaseConfigured()) {
       const found = Array.from(memoryGames.values()).find(
         (g) => (g.id === gameId || g.external_game_id === gameId) && g.user_id === userId
       );
@@ -452,27 +451,26 @@ export class GameImportService {
     }
 
     try {
-      const db = getSupabaseClient(accessToken);
-      const { data, error } = await db
+      const { data, error } = await supabaseAdmin
         .from('imported_games')
         .select('*')
         .eq('id', gameId)
         .eq('user_id', userId)
-        .maybeSingle();
+        .single();
 
-      if (error) {
+      if (error && error.code !== 'PGRST116') {
         throw error;
       }
 
       if (data) return data as StoredGame;
 
       // Try finding by external_game_id
-      const { data: extData } = await db
+      const { data: extData } = await supabaseAdmin
         .from('imported_games')
         .select('*')
         .eq('external_game_id', gameId)
         .eq('user_id', userId)
-        .maybeSingle();
+        .single();
 
       return (extData as StoredGame) || null;
     } catch {
@@ -486,8 +484,8 @@ export class GameImportService {
   /**
    * Deletes an imported game by ID.
    */
-  public static async deleteGame(userId: string, gameId: string, accessToken?: string): Promise<boolean> {
-    if (!isServerSupabaseConfigured() || !isUuid(userId)) {
+  public static async deleteGame(userId: string, gameId: string): Promise<boolean> {
+    if (!isServerSupabaseConfigured()) {
       for (const [k, v] of memoryGames.entries()) {
         if ((v.id === gameId || v.external_game_id === gameId) && v.user_id === userId) {
           memoryGames.delete(k);
@@ -498,8 +496,7 @@ export class GameImportService {
     }
 
     try {
-      const db = getSupabaseClient(accessToken);
-      const { error } = await db
+      const { error } = await supabaseAdmin
         .from('imported_games')
         .delete()
         .eq('id', gameId)
@@ -522,7 +519,7 @@ export class GameImportService {
     access_token?: string | null;
     avatar_url?: string | null;
     ratings?: Record<string, any>;
-  }, accessToken?: string): Promise<ConnectedAccountData> {
+  }): Promise<ConnectedAccountData> {
     const record: ConnectedAccountData = {
       id: `conn_${account.user_id}_${account.platform}`,
       user_id: account.user_id,
@@ -539,7 +536,7 @@ export class GameImportService {
       ratings: account.ratings || {},
     };
 
-    if (!isServerSupabaseConfigured() || !isUuid(account.user_id)) {
+    if (!isServerSupabaseConfigured()) {
       memoryAccounts.set(`${account.user_id}_${account.platform}`, record);
       return record;
     }
@@ -562,8 +559,7 @@ export class GameImportService {
         upsertPayload.ratings = account.ratings;
       }
 
-      const db = getSupabaseClient(accessToken);
-      const { data, error } = await db
+      const { data, error } = await supabaseAdmin
         .from('connected_accounts')
         .upsert(
           upsertPayload,
@@ -588,26 +584,28 @@ export class GameImportService {
    */
   public static async getConnectedAccount(
     userId: string,
-    platform: SupportedPlatform,
-    accessToken?: string
+    platform: SupportedPlatform
   ): Promise<ConnectedAccountData | null> {
-    if (!isServerSupabaseConfigured() || !isUuid(userId)) {
+    if (!isServerSupabaseConfigured()) {
       return memoryAccounts.get(`${userId}_${platform}`) || null;
     }
 
-    const db = getSupabaseClient(accessToken);
-    const { data, error } = await db
-      .from('connected_accounts')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('platform', platform)
-      .maybeSingle();
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('connected_accounts')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('platform', platform)
+        .single();
 
-    if (error) {
-      throw new Error(error.message || `Failed to query connected ${platform} account.`);
+      if (error && error.code !== 'PGRST116') {
+        throw error;
+      }
+
+      return (data as ConnectedAccountData) || null;
+    } catch {
+      return memoryAccounts.get(`${userId}_${platform}`) || null;
     }
-
-    return (data as ConnectedAccountData) || null;
   }
 
   /**
@@ -618,8 +616,7 @@ export class GameImportService {
     platform: SupportedPlatform,
     status: 'idle' | 'syncing' | 'completed' | 'error',
     errorMsg?: string | null,
-    importedIncrement: number = 0,
-    accessToken?: string
+    importedIncrement: number = 0
   ): Promise<void> {
     const memKey = `${userId}_${platform}`;
     const memAcct = memoryAccounts.get(memKey);
@@ -632,9 +629,8 @@ export class GameImportService {
       memAcct.games_imported = (memAcct.games_imported || 0) + importedIncrement;
     }
 
-    if (isServerSupabaseConfigured() && isUuid(userId)) {
+    if (isServerSupabaseConfigured()) {
       try {
-        const db = getSupabaseClient(accessToken);
         const updatePayload: any = {
           sync_status: status,
           sync_error: errorMsg || null,
@@ -646,7 +642,7 @@ export class GameImportService {
 
         if (importedIncrement > 0) {
           // Count total games in database
-          const { count } = await db
+          const { count } = await supabaseAdmin
             .from('imported_games')
             .select('*', { count: 'exact', head: true })
             .eq('user_id', userId)
@@ -657,7 +653,7 @@ export class GameImportService {
           }
         }
 
-        await db
+        await supabaseAdmin
           .from('connected_accounts')
           .update(updatePayload)
           .eq('user_id', userId)
@@ -753,15 +749,13 @@ export class GameImportService {
    */
   public static async disconnectAccount(
     userId: string,
-    platform: SupportedPlatform,
-    accessToken?: string
+    platform: SupportedPlatform
   ): Promise<boolean> {
     memoryAccounts.delete(`${userId}_${platform}`);
 
-    if (isServerSupabaseConfigured() && isUuid(userId)) {
+    if (isServerSupabaseConfigured()) {
       try {
-        const db = getSupabaseClient(accessToken);
-        const { error } = await db
+        const { error } = await supabaseAdmin
           .from('connected_accounts')
           .delete()
           .eq('user_id', userId)

@@ -24,7 +24,6 @@ import { DashboardSkeleton } from '../common/LoadingSkeletons';
 import { LiquidMetalButton } from '../ui/liquid-metal-button';
 import coachAlexei from '../../assets/images/coach_alexei_portrait_1793688050691.jpg';
 import { IntegrationService } from '../../services/integrationService';
-import { extractErrorMessage } from '../../lib/errorUtils';
 import {
   DashboardApiService,
   DashboardOverviewResponse,
@@ -60,9 +59,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const overview = await DashboardApiService.getOverview(selectedPlatform);
       setData(overview);
       setTrainingTasks(overview.trainingTasks || []);
-    } catch (err: unknown) {
+    } catch (err: any) {
       console.error('[DashboardView] Failed to load dashboard:', err);
-      setError(extractErrorMessage(err, 'Failed to load dashboard data.'));
+      setError(err.message || 'Failed to load dashboard data.');
     } finally {
       setIsLoading(false);
     }
@@ -91,8 +90,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         fetchDashboard(platform);
         setIsSyncing(false);
       }, 3000);
-    } catch (err: unknown) {
-      setSyncFeedback(extractErrorMessage(err, 'Failed to start sync.'));
+    } catch (err: any) {
+      setSyncFeedback(err.message || 'Failed to start sync.');
       setIsSyncing(false);
     }
   };

@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { getAuthHeaders } from '../lib/authHelper';
-import { extractErrorMessage } from '../lib/errorUtils';
 import {
   ConnectedAccount,
   ImportedGame,
@@ -39,15 +39,9 @@ export class IntegrationService {
       );
     }
 
-    let data: any;
-    try {
-      data = await res.json();
-    } catch {
-      throw new Error(`Invalid JSON response from server (HTTP ${res.status}).`);
-    }
-
+    const data = await res.json();
     if (!res.ok) {
-      throw new Error(extractErrorMessage(data, `${defaultErrorMsg} (HTTP ${res.status})`));
+      throw new Error(data.error || defaultErrorMsg);
     }
     return data as T;
   }
