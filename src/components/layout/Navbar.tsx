@@ -59,7 +59,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           className="text-left flex items-center gap-2.5 group cursor-pointer shrink-0"
         >
           <div className="w-9 h-9 rounded-lg bg-[var(--accent)] flex items-center justify-center text-[var(--accent-contrast)] shadow-md transition-transform group-hover:scale-105 ">
-            <img src="favicon.png"/>
+            <img src="/favicon.png" alt="Think-64" />
           </div>
           <span className="text-base sm:text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
             Think-64

@@ -4,6 +4,7 @@
  */
 
 import { EngineEvaluation, BestMoveResponse, GameAnalysisResult } from '../types/engine';
+import { extractErrorMessage } from '../lib/errorUtils';
 
 export class EngineService {
   /**
@@ -24,7 +25,7 @@ export class EngineService {
 
     if (!res.ok) {
       const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.error || `Engine error: HTTP ${res.status}`);
+      throw new Error(extractErrorMessage(errorData, `Engine error: HTTP ${res.status}`));
     }
 
     const data = await res.json();
@@ -50,7 +51,7 @@ export class EngineService {
 
     if (!res.ok) {
       const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.error || `Engine error: HTTP ${res.status}`);
+      throw new Error(extractErrorMessage(errorData, `Engine error: HTTP ${res.status}`));
     }
 
     return await res.json();
@@ -73,7 +74,7 @@ export class EngineService {
 
     if (!res.ok) {
       const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.error || `Engine game analysis error: HTTP ${res.status}`);
+      throw new Error(extractErrorMessage(errorData, `Engine game analysis error: HTTP ${res.status}`));
     }
 
     return await res.json();

@@ -4,7 +4,13 @@
  */
 
 import { Request, Response, NextFunction } from 'express';
-import { supabaseAdmin, isServerSupabaseConfigured } from '../lib/supabase';
+import {
+  supabaseAdmin,
+  supabaseAnon,
+  isAdminSupabaseConfigured,
+  isAnonSupabaseConfigured,
+  isServerSupabaseConfigured,
+} from '../lib/supabase';
 
 // Extend Express Request type
 declare global {
@@ -16,6 +22,9 @@ declare global {
     }
   }
 }
+
+const isDemoToken = (token: string): boolean =>
+  token === 'demo-token' || token.startsWith('demo-user-') || token === 'grandmaster-demo-id';
 
 export async function requireAuth(
   req: Request,
@@ -34,8 +43,8 @@ export async function requireAuth(
 
   const token = authHeader.slice(7).trim();
 
-  // Support demo/sandbox credentials when Supabase is not yet configured or for demo user
-  if (token === 'demo-token' || token.startsWith('demo-user-') || token === 'grandmaster-demo-id') {
+  // Support demo/sandbox credentials when explicitly requested
+  if (isDemoToken(token)) {
     req.userId = token.startsWith('demo-user-') ? token : 'grandmaster-demo-id';
     req.userEmail = 'alexei.candidate@chessmaster.ai';
     req.accessToken = token;
@@ -44,7 +53,17 @@ export async function requireAuth(
   }
 
   if (!isServerSupabaseConfigured()) {
-    // Graceful fallback for local dev sandbox
+    const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+    if (isProd) {
+      res.status(503).json({
+        success: false,
+        error:
+          'Server Supabase configuration is missing. Configure SUPABASE_URL (or VITE_SUPABASE_URL) and SUPABASE_SERVICE_ROLE_KEY (or VITE_SUPABASE_ANON_KEY) in environment variables.',
+      });
+      return;
+    }
+
+    // Graceful fallback for local dev sandbox without Supabase configured
     req.userId = 'grandmaster-demo-id';
     req.userEmail = 'alexei.candidate@chessmaster.ai';
     req.accessToken = token;
@@ -53,21 +72,21 @@ export async function requireAuth(
   }
 
   try {
-    const { data: { user }, error } = await supabaseAdmin.auth.getUser(token);
+    const authClient = isAdminSupabaseConfigured()
+      ? supabaseAdmin
+      : isAnonSupabaseConfigured()
+      ? supabaseAnon
+      : supabaseAdmin;
+
+    const {
+      data: { user },
+      error,
+    } = await authClient.auth.getUser(token);
 
     if (error || !user) {
-      // If token verification with remote Supabase fails, allow demo token if token matches demo user id
-      if (token === 'grandmaster-demo-id' || token.startsWith('user-')) {
-        req.userId = token;
-        req.userEmail = 'demo@example.com';
-        req.accessToken = token;
-        next();
-        return;
-      }
-
       res.status(401).json({
         success: false,
-        error: 'Invalid or expired session token.',
+        error: error?.message || 'Invalid or expired session token.',
       });
       return;
     }
@@ -80,7 +99,7 @@ export async function requireAuth(
     console.error('[Auth Middleware Error]:', err);
     res.status(401).json({
       success: false,
-      error: 'Authentication verification failed.',
+      error: err?.message || 'Authentication verification failed.',
     });
   }
 }
@@ -100,8 +119,8 @@ export async function optionalAuth(
   }
 
   const token = authHeader.slice(7).trim();
-  if (token === 'demo-token' || token === 'grandmaster-demo-id') {
-    req.userId = 'grandmaster-demo-id';
+  if (isDemoToken(token)) {
+    req.userId = token.startsWith('demo-user-') ? token : 'grandmaster-demo-id';
     req.userEmail = 'alexei.candidate@chessmaster.ai';
     req.accessToken = token;
     next();
@@ -110,7 +129,14 @@ export async function optionalAuth(
 
   if (isServerSupabaseConfigured()) {
     try {
-      const { data: { user } } = await supabaseAdmin.auth.getUser(token);
+      const authClient = isAdminSupabaseConfigured()
+        ? supabaseAdmin
+        : isAnonSupabaseConfigured()
+        ? supabaseAnon
+        : supabaseAdmin;
+      const {
+        data: { user },
+      } = await authClient.auth.getUser(token);
       if (user) {
         req.userId = user.id;
         req.userEmail = user.email;
